@@ -35,6 +35,8 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   the retried call either finds its effect already persisted
   (if the crash happened after persist but before the reply) or
   applies it fresh. With the default supervisor restart intensity,
+  Snapshot generations and restore: see `restore_generation/2`.
+
   a corrupt ledger file (see items 6/7: load errors are hard
   errors) will exhaust restarts and take the supervisor down
   rather than silently starting empty -- that is deliberate.
@@ -78,6 +80,36 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def save(server \\ __MODULE__) do
     GenServer.call(server, :save)
   end
+
+  @doc """
+  Restore a snapshot generation of a JSON ledger file (item 21).
+
+  Every persist rotates the previous file contents through up to
+  three generation copies: `path <> ".gen1"` (most recent previous
+  state), `.gen2`, and `.gen3`. This function copies generation
+  `n` (1..3) back over `path` using the same durable
+  tmp/sync/rename/dir-sync protocol as a normal persist, WITHOUT
+  rotating the generations (so the generation set survives a
+  restore unchanged and the restore itself can be undone by
+  restoring a different generation).
+
+  This operates on the FILE, not on a running server: stop the
+  Ledger using `path` first, restore, then start it again.
+  Returns `:ok`, `{:error, :generation_not_found}` or
+  `{:error, :invalid_generation}`.
+  """
+  def restore_generation(path, generation) when generation in 1..3 do
+    source = path <> ".gen#{generation}"
+
+    if File.exists?(source) do
+      write_durable!(path, File.read!(source))
+      :ok
+    else
+      {:error, :generation_not_found}
+    end
+  end
+
+  def restore_generation(_path, _generation), do: {:error, :invalid_generation}
 
   @doc """
   List all claims.
@@ -2117,6 +2149,29 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   # Without the two syncs, a power loss can lose a write the ledger
   # already acknowledged even though rename itself is atomic on POSIX.
   defp durable_write!(path, contents) do
+    rotate_generations(path)
+    write_durable!(path, contents)
+  end
+
+  # Item 21: before each persist, rotate the outgoing file through
+  # up to 3 generation copies: gen2 -> gen3, gen1 -> gen2,
+  # current -> gen1. Generations are plain ledger JSON files and
+  # can also be restored manually (copy one over the ledger path
+  # while the server is stopped) -- restore_generation/2 automates
+  # exactly that.
+  defp rotate_generations(path) do
+    for {source, dest} <- [
+          {path <> ".gen2", path <> ".gen3"},
+          {path <> ".gen1", path <> ".gen2"},
+          {path, path <> ".gen1"}
+        ] do
+      if File.exists?(source), do: File.rename!(source, dest)
+    end
+
+    :ok
+  end
+
+  defp write_durable!(path, contents) do
     File.mkdir_p!(Path.dirname(path))
     tmp_path = path <> ".tmp"
 
