@@ -171,11 +171,35 @@ defmodule Vaos.Ledger.Epistemic.Models do
   end
 
   defmodule Attack do
-    @moduledoc false
+    @moduledoc """
+    An attack on a claim, typed after ASPIC+ (Proper & Whole item 35).
+
+    Two distinct fields describe an attack; do not conflate them:
+
+    * `attack_kind` — the ASPIC+ attack kind, a typed enum:
+      `:undermine` attacks a premise (an evidence item or other premise
+      of the claim), `:rebut` attacks the claim's conclusion, and
+      `:undercut` attacks the inference link (an assumption) connecting
+      premises to the conclusion. Defaults to `:rebut`, which is what a
+      bare attack on a claim has always meant in this ledger. Atoms and
+      their string forms are accepted; anything else raises
+      `ArgumentError` at construction.
+    * `target_kind` / `target_id` — the pre-existing free-form pair
+      naming *which entity* the attack points at (e.g. `target_kind:
+      "claim"` with `target_id` a claim id, or `"evidence"` /
+      `"assumption"` with the corresponding entity id). Kept free-form
+      and untouched on purpose: ledger callers and persisted files use
+      values like `"claim"` that are not ASPIC+ kinds, so repurposing
+      this field as the enum would break them.
+    """
+
+    @attack_kinds [:undermine, :rebut, :undercut]
+
     defstruct [
       :id,
       :claim_id,
       :description,
+      :attack_kind,
       :target_kind,
       :target_id,
       :severity,
@@ -187,12 +211,42 @@ defmodule Vaos.Ledger.Epistemic.Models do
       metadata: %{}
     ]
 
+    @doc "The ASPIC+ attack kinds, as atoms."
+    @spec attack_kinds() :: [atom()]
+    def attack_kinds, do: @attack_kinds
+
     def new(attrs) do
       now = Vaos.Ledger.Epistemic.Models.utc_now()
       attrs = Keyword.reject(attrs, fn {_k, v} -> is_nil(v) end)
       id = attrs[:id] || "atk_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
       attrs = Vaos.Ledger.Epistemic.Models.clamp_field(attrs, :severity)
+
+      attrs =
+        Keyword.put(attrs, :attack_kind, normalize_attack_kind(Keyword.get(attrs, :attack_kind)))
+
       struct!(__MODULE__, Keyword.merge([id: id, created_at: now, status: :open], attrs))
+    end
+
+    # nil means "not specified": a bare attack on a claim rebuts its
+    # conclusion. String forms come from persisted JSON.
+    defp normalize_attack_kind(nil), do: :rebut
+    defp normalize_attack_kind(kind) when kind in @attack_kinds, do: kind
+
+    defp normalize_attack_kind(kind) when is_binary(kind) do
+      case kind do
+        "undermine" -> :undermine
+        "rebut" -> :rebut
+        "undercut" -> :undercut
+        _ -> raise ArgumentError, invalid_attack_kind_message(kind)
+      end
+    end
+
+    defp normalize_attack_kind(kind) do
+      raise ArgumentError, invalid_attack_kind_message(kind)
+    end
+
+    defp invalid_attack_kind_message(kind) do
+      "Attack attack_kind must be one of #{inspect(@attack_kinds)}, got: #{inspect(kind)}"
     end
   end
 
