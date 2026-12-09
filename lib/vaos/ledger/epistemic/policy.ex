@@ -6,9 +6,11 @@ defmodule Vaos.Ledger.Epistemic.Policy do
   Port of AIEQ-Core ExpectedInformationGainPolicy.
   """
 
-  alias Vaos.Ledger.Epistemic.Models
+  alias Vaos.Ledger.Epistemic.{EIG, Models}
 
-  @type option :: {:limit, pos_integer()}
+  @type option ::
+          {:limit, pos_integer()}
+          | {:eig_models, map()}
 
   @doc """
   Rank actions by expected information gain.
@@ -17,10 +19,25 @@ defmodule Vaos.Ledger.Epistemic.Policy do
   It must NOT be called from within the Ledger GenServer process itself,
   or it will deadlock. Always call from an external process.
   """
+  @doc """
+  ## Options
+    * `:limit` — max proposals returned (default 10)
+    * `:eig_models` — (item 29) real-EIG outcome models, shaped as
+      `%{claim_id => %{beliefs: %{claim_id => probability},
+      actions: %{action_type => %{observations: [%{id: term,
+      likelihoods: %{claim_id => float}}]}}}}`. For claims sharing a
+      `metadata["competing_set"]` tag, when a model is supplied for a
+      claim/action, that proposal's score is the claim's normalized
+      EIG (`EIG / prior_entropy`, in [0, 1]) computed by
+      `Vaos.Ledger.Epistemic.EIG` instead of the heuristic feature
+      blend. Without a model, the heuristic is used unchanged.
+  """
   @spec rank_actions(GenServer.server(), list(option())) ::
           list(Vaos.Ledger.Epistemic.Models.ActionProposal.t())
   def rank_actions(ledger, opts \\ []) do
+    ensure_not_called_from_ledger!(ledger)
     limit = Keyword.get(opts, :limit, 10)
+    eig_models = Keyword.get(opts, :eig_models, %{})
 
     claims = GenServer.call(ledger, :list_claims, 5_000)
 
@@ -30,13 +47,37 @@ defmodule Vaos.Ledger.Epistemic.Policy do
           []
         else
           metrics = GenServer.call(ledger, {:claim_metrics, claim.id}, 5_000)
-          build_proposals_for_claim(claim, metrics, ledger)
+
+          claim
+          |> build_proposals_for_claim(metrics, ledger)
+          |> apply_eig_models(claim, eig_models)
         end
       end)
 
     proposals
     |> Enum.sort_by(& &1.expected_information_gain, :desc)
     |> Enum.take(limit)
+  end
+
+  # Item 9: enforce the no-call-from-inside-the-Ledger rule. If the
+  # caller IS the ledger process, the GenServer.call below would wait
+  # on itself forever; fail fast with a clear error instead.
+  defp ensure_not_called_from_ledger!(ledger) do
+    ledger_pid =
+      cond do
+        is_pid(ledger) -> ledger
+        is_atom(ledger) -> Process.whereis(ledger)
+        is_tuple(ledger) -> nil
+        true -> nil
+      end
+
+    if ledger_pid != nil and ledger_pid == self() do
+      raise ArgumentError,
+            "Policy.rank_actions/2 must not be called from inside the Ledger process " <>
+              "(it would deadlock waiting on its own GenServer.call); call it from an external process"
+    end
+
+    :ok
   end
 
   defp build_proposals_for_claim(claim, metrics, _ledger) do
@@ -272,6 +313,43 @@ defmodule Vaos.Ledger.Epistemic.Policy do
       best_improvement = metrics["autoresearch_series_best_improvement_bpb"]
 
       run_count >= 4 and stagnation_count >= 4 and best_improvement <= 0.0005
+    end
+  end
+
+  # Item 29: replace heuristic scores with normalized real EIG for
+  # proposals whose claim/action has a supplied outcome model.
+  defp apply_eig_models(proposals, claim, eig_models) do
+    case Map.get(eig_models, claim.id) do
+      %{beliefs: beliefs, actions: actions} ->
+        Enum.map(proposals, fn proposal ->
+          case Map.get(actions, proposal.action_type) do
+            nil ->
+              proposal
+
+            action_model ->
+              analysis = EIG.analyze(beliefs, action_model)
+
+              normalized =
+                if analysis.prior_entropy > 0.0 do
+                  Models.clamp(analysis.eig / analysis.prior_entropy)
+                else
+                  0.0
+                end
+
+              %{
+                proposal
+                | expected_information_gain: normalized,
+                  priority: priority(normalized),
+                  reason:
+                    proposal.reason <>
+                      " [EIG: #{:erlang.float_to_binary(analysis.eig, decimals: 3)} bits over competing set " <>
+                      "#{inspect(claim.metadata["competing_set"])}.]"
+              }
+          end
+        end)
+
+      _ ->
+        proposals
     end
   end
 
