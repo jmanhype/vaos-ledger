@@ -142,9 +142,26 @@ defmodule Vaos.Ledger.Research.Literature do
       (default: 10)
     - :current_year - override for the reference year
       (default: the current calendar year)
+    - :embedding_provider - {module, provider_opts} (or just a module)
+      implementing Vaos.Ledger.Research.EmbeddingProvider. When supplied, an
+      embedding cosine-similarity ranking is fused with the lexical ranking
+      via Reciprocal Rank Fusion (k = 60). Provider failures fall back to
+      the lexical ranking. Without a provider, behaviour is exactly the
+      lexical ranking alone.
+    - :min_embedding_similarity - global admission threshold on cosine
+      similarity when a provider is supplied (default: admit all)
+    - :admission_thresholds - %{source => threshold} per-corpus overrides
+      of :min_embedding_similarity
   """
   @spec rank_papers([paper()], String.t(), keyword()) :: [paper()]
   def rank_papers(papers, context_text, opts \\ []) do
+    case Keyword.get(opts, :embedding_provider) do
+      nil -> rank_papers_lexical(papers, context_text, opts)
+      provider -> rank_papers_hybrid(papers, context_text, provider, opts)
+    end
+  end
+
+  defp rank_papers_lexical(papers, context_text, opts) do
     context_terms = tokenize(context_text)
 
     Enum.sort_by(
@@ -165,6 +182,104 @@ defmodule Vaos.Ledger.Research.Literature do
   end
 
   # -- Private --
+
+  @rrf_k 60
+
+  # Hybrid ranking (item #26): fuse the lexical ranking with an embedding
+  # (cosine similarity) ranking via Reciprocal Rank Fusion, k = 60.
+  # Admission thresholds: a paper is dropped when its cosine similarity is
+  # below the threshold for its source (:admission_thresholds map), falling
+  # back to :min_embedding_similarity, falling back to admit-all.
+  # Any provider failure (error tuple, wrong vector count, inconsistent
+  # dimensions) falls back to the pure lexical ranking, with a warning.
+  defp rank_papers_hybrid(papers, context_text, provider, opts) do
+    lexical = rank_papers_lexical(papers, context_text, opts)
+    {provider_mod, provider_opts} = normalize_provider(provider)
+
+    with {:ok, similarities} <-
+           embedding_similarities(papers, context_text, provider_mod, provider_opts) do
+      admitted =
+        Enum.filter(lexical, fn paper ->
+          sim = Map.fetch!(similarities, paper.paper_id)
+          sim >= admission_threshold(paper, opts)
+        end)
+
+      embedding_ranked =
+        Enum.sort_by(admitted, fn paper -> Map.fetch!(similarities, paper.paper_id) end, :desc)
+
+      lexical_ranks = rank_index(lexical)
+      embedding_ranks = rank_index(embedding_ranked)
+
+      Enum.sort_by(
+        admitted,
+        fn paper ->
+          1.0 / (@rrf_k + Map.fetch!(lexical_ranks, paper.paper_id)) +
+            1.0 / (@rrf_k + Map.fetch!(embedding_ranks, paper.paper_id))
+        end,
+        :desc
+      )
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "Embedding ranking unavailable (#{inspect(reason)}); using lexical ranking"
+        )
+
+        lexical
+    end
+  end
+
+  defp normalize_provider({mod, provider_opts}) when is_atom(mod), do: {mod, provider_opts}
+  defp normalize_provider(mod) when is_atom(mod), do: {mod, []}
+
+  defp rank_index(ranked) do
+    ranked
+    |> Enum.with_index(1)
+    |> Map.new(fn {paper, idx} -> {paper.paper_id, idx} end)
+  end
+
+  defp admission_threshold(paper, opts) do
+    thresholds = Keyword.get(opts, :admission_thresholds, %{})
+    default = Keyword.get(opts, :min_embedding_similarity)
+
+    case Map.get(thresholds, Map.get(paper, :source)) do
+      nil -> if is_number(default), do: default, else: -2.0
+      value -> value
+    end
+  end
+
+  defp embedding_similarities(papers, context_text, provider_mod, provider_opts) do
+    texts = [context_text | Enum.map(papers, &paper_text/1)]
+
+    case provider_mod.embed(texts, provider_opts) do
+      {:ok, [context_vector | vectors]} when length(vectors) == length(papers) ->
+        if Enum.all?([context_vector | vectors], &(length(&1) == length(context_vector))) do
+          {:ok,
+           Map.new(Enum.zip(papers, vectors), fn {paper, vector} ->
+             {paper.paper_id, cosine_similarity(context_vector, vector)}
+           end)}
+        else
+          {:error, :inconsistent_embedding_dimensions}
+        end
+
+      {:ok, _other} ->
+        {:error, :embedding_count_mismatch}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp paper_text(paper) do
+    "#{paper.title || ""} #{paper.abstract || ""}" |> String.trim()
+  end
+
+  defp cosine_similarity(a, b) do
+    dot = Enum.zip(a, b) |> Enum.reduce(0.0, fn {x, y}, acc -> acc + x * y end)
+    norm_a = :math.sqrt(Enum.reduce(a, 0.0, fn x, acc -> acc + x * x end))
+    norm_b = :math.sqrt(Enum.reduce(b, 0.0, fn x, acc -> acc + x * x end))
+
+    if norm_a == 0.0 or norm_b == 0.0, do: 0.0, else: dot / (norm_a * norm_b)
+  end
 
   defp normalize_ss_paper(paper) do
     authors =
