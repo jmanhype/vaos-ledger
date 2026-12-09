@@ -2,7 +2,7 @@
 
 Epistemic governance framework for AI agents. Claims, evidence, and attacks tracked in a GenServer with JSON persistence. Expected Information Gain (EIG) policy ranks actions by how much they reduce uncertainty. Experiment loop iterates candidates to convergence. Research pipeline generates ideas, methods, literature reviews, and papers. All external intelligence (LLM calls, HTTP requests, code execution) injected via callbacks.
 
-29 source files, 11,211 lines of Elixir, 416 tests, 2 runtime dependencies (`jason`, `exqlite`).
+30 source files, 11,790 lines of Elixir, 438 tests, 2 runtime dependencies (`jason`, `exqlite`).
 
 Part of the [VAOS](https://vaos.sh) agent infrastructure. The host application provides the LLM, the HTTP client, and the code sandbox. This library provides the epistemic structure.
 
@@ -10,7 +10,7 @@ Part of the [VAOS](https://vaos.sh) agent infrastructure. The host application p
 |---|---|
 | **Elixir** | >= 1.17 |
 | **OTP** | >= 27 |
-| **Tests** | 416, 0 failures |
+| **Tests** | 438, 0 failures |
 | **Runtime deps** | 2 (`jason`, `exqlite`) |
 | **License** | MIT |
 
@@ -299,7 +299,7 @@ $ mix test
 ..........................................................................
 ..........................................................................
 .........................
-416 tests, 0 failures
+438 tests, 0 failures
 ```
 
 Tests run in ~17 seconds. The slow tests are in the experiment loop and research pipeline modules which exercise multi-stage workflows with mock callbacks.
@@ -336,7 +336,7 @@ vaos-ledger/
           paper.ex                        # Section synthesis
           pipeline.ex                     # 5-stage idea-to-paper (772 lines)
   test/
-    43 test files, 416 tests
+    45 test files, 438 tests
   mix.exs
 ```
 

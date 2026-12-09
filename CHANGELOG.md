@@ -65,8 +65,11 @@ program backlog.
   `SandboxedExecutor`, and a host conformance suite (28).
 * Real EIG: competing-claim belief distributions with a BED-LLM
   two-term mutual-information estimator and rejection filtering (29).
-* (Items 30–31 — revision graph and self-verification gate — were
-  still pending when this changelog was written.)
+* Revision graph: revision edges recording fixes and breaks, a
+  dense claim×evidence label matrix refreshed by replay, and a
+  computed open-directions register feeding Policy (30).
+* Self-verification gate: a claim cannot settle to `:supported`
+  without a full-ledger consistency pass (31).
 
 ### Added — polish / interoperability (P3)
 
