@@ -94,6 +94,10 @@ defmodule Vaos.Ledger.Research.Pipeline do
       pipeline computes no semantic quality score; the score is the fraction
       of paper sections with non-empty content (see quality_score/1).
     - :work_dir - directory for experiment artifacts
+    - :executor - optional module implementing Vaos.Ledger.Research.Executor;
+      when given, code execution routes through it (item #28)
+    - :executor_policy - Vaos.Ledger.Research.Executor.Policy for :executor;
+      an executor without a policy fails closed and no code runs
   """
   @spec run(keyword()) :: {:ok, pipeline_state()} | {:error, term()}
   def run(opts \\ []) do
@@ -360,14 +364,7 @@ defmodule Vaos.Ledger.Research.Pipeline do
         start_time = System.monotonic_time(:millisecond)
         stripped_code = strip_markdown_fences(code)
 
-        case CodeExecutor.execute_with_retry(
-               stripped_code,
-               code_fn,
-               work_dir: work_dir,
-               step_id: "experiment",
-               fix_fn: fix_fn,
-               max_attempts: Keyword.get(opts, :max_attempts, 3)
-             ) do
+        case execute_code(stripped_code, code_fn, opts, work_dir, fix_fn) do
           {:ok, result} ->
             elapsed_seconds = (System.monotonic_time(:millisecond) - start_time) / 1000.0
 
@@ -606,7 +603,9 @@ defmodule Vaos.Ledger.Research.Pipeline do
 
       case run_experiments(state.ledger, method, llm_fn, code_fn,
              work_dir: Keyword.get(opts, :work_dir, System.tmp_dir!()),
-             idea: state.research.idea
+             idea: state.research.idea,
+             executor: Keyword.get(opts, :executor),
+             executor_policy: Keyword.get(opts, :executor_policy)
            ) do
         {:ok, experiment_output} ->
           research = %{
@@ -663,6 +662,34 @@ defmodule Vaos.Ledger.Research.Pipeline do
     case Regex.run(~r/#{field}:\s*(.+?)(?:\n\n|\n[A-Z]+:|\z)/s, text) do
       [_, match] -> String.trim(match)
       nil -> nil
+    end
+  end
+
+  # Item #28: when an :executor (module implementing
+  # Vaos.Ledger.Research.Executor) is supplied, code execution routes
+  # through it under the :executor_policy. Fail-closed: an executor with
+  # no policy returns {:error, :policy_not_configured} and nothing runs.
+  # Without :executor, the default CodeExecutor retry path is unchanged.
+  defp execute_code(code, code_fn, opts, work_dir, fix_fn) do
+    case Keyword.get(opts, :executor) do
+      nil ->
+        CodeExecutor.execute_with_retry(
+          code,
+          code_fn,
+          work_dir: work_dir,
+          step_id: "experiment",
+          fix_fn: fix_fn,
+          max_attempts: Keyword.get(opts, :max_attempts, 3)
+        )
+
+      executor when is_atom(executor) ->
+        executor.execute(
+          code,
+          code_fn,
+          Keyword.get(opts, :executor_policy),
+          work_dir: work_dir,
+          step_id: "experiment"
+        )
     end
   end
 
