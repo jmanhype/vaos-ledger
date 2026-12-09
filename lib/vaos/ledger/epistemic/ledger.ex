@@ -508,7 +508,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
     claim = Models.Claim.new(base_attrs)
 
-    new_state = put_in(state.claims[claim.id], claim) |> persist()
+    new_state = put_in(state.claims[claim.id], claim) |> persist([claim.id])
     {:reply, claim, new_state}
   end
 
@@ -541,7 +541,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, assumption, new_state}
 
@@ -596,7 +596,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, evidence, new_state}
 
@@ -636,7 +636,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, attack, new_state}
 
@@ -674,7 +674,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, artifact, new_state}
 
@@ -737,7 +737,16 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
             id: Keyword.get(attrs, :id)
           )
 
-        new_state = put_in(state.hypotheses[hypothesis.id], hypothesis) |> persist()
+        new_state =
+          put_in(state.hypotheses[hypothesis.id], hypothesis)
+          |> persist(
+            if(hypothesis.materialized_claim_id not in [nil, ""],
+              do: [hypothesis.materialized_claim_id],
+              else: []
+            ),
+            rebuild_indexes: hypothesis.materialized_claim_id not in [nil, ""]
+          )
+
         {:reply, hypothesis, new_state}
 
       {:error, _} = error ->
@@ -774,7 +783,16 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
             id: Keyword.get(attrs, :id)
           )
 
-        new_state = put_in(state.protocols[protocol.id], protocol) |> persist()
+        new_state =
+          put_in(state.protocols[protocol.id], protocol)
+          |> persist(
+            if(protocol.materialized_claim_id not in [nil, ""],
+              do: [protocol.materialized_claim_id],
+              else: []
+            ),
+            rebuild_indexes: protocol.materialized_claim_id not in [nil, ""]
+          )
+
         {:reply, protocol, new_state}
       end
     else
@@ -814,7 +832,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, target, new_state}
 
@@ -855,7 +873,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, suite, new_state}
     else
@@ -897,7 +915,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, candidate, new_state}
     else
@@ -944,7 +962,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, eval_run, new_state}
     else
@@ -964,7 +982,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       new_state =
         state
         |> put_in([:targets, target_id], updated_target)
-        |> persist()
+        |> persist([target.claim_id])
 
       {:reply, updated_target, new_state}
     else
@@ -999,7 +1017,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
             new_state =
               state
               |> put_in([:artifacts, existing.id], updated)
-              |> persist()
+              |> persist([claim_id])
 
             {:reply, updated, new_state}
           else
@@ -1025,7 +1043,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
                 %{s | claims: Map.put(s.claims, claim_id, c)}
               end)
-              |> persist()
+              |> persist([claim_id])
 
             {:reply, artifact, new_state}
           end
@@ -1431,7 +1449,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
           s
         end
       end)
-      |> persist()
+      |> persist([record.claim_id])
 
     {:reply, record, new_state}
   end
@@ -1512,7 +1530,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
                 %{s | claims: Map.put(s.claims, claim_id, c)}
               end)
-              |> persist()
+              |> persist([claim_id])
 
             {:reply, record, new_state}
 
@@ -1542,7 +1560,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, updated_hypothesis, new_state}
     else
@@ -1573,7 +1591,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, updated_input, new_state}
     else
@@ -1601,7 +1619,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, updated_protocol, new_state}
     else
@@ -1832,8 +1850,27 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     e -> {:error, {:invalid_ledger_data, e}}
   end
 
-  defp persist(state) do
-    state = refresh_all_in_state(state)
+  # Item 16: persist refreshes ONLY the claims affected by the mutation
+  # that triggered the save (threaded in by each handler), instead of
+  # refresh_all_in_state/1 over the whole database. Refresh is a pure
+  # function of a claim's evidence set (item 1), so unaffected claims
+  # keep identical confidence/status -- and, observably, their
+  # `updated_at` no longer moves on every unrelated write.
+  # `rebuild_indexes: true` is used only by handlers that can create a
+  # claim link without maintaining the claim's id lists themselves
+  # (hypothesis/protocol drafts carrying a materialized_claim_id).
+  defp persist(state, affected_claim_ids \\ [], opts \\ []) do
+    state =
+      if Keyword.get(opts, :rebuild_indexes, false),
+        do: rebuild_indexes(state),
+        else: state
+
+    state =
+      Enum.reduce(affected_claim_ids, state, fn claim_id, acc ->
+        if Map.has_key?(acc.claims, claim_id),
+          do: refresh_claim_in_state(acc, claim_id),
+          else: acc
+      end)
 
     payload = %{
       schema_version: @schema_version,
