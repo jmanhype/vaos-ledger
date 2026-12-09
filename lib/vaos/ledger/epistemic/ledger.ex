@@ -4,6 +4,40 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   Persistent claim/evidence graph for automated research workflows.
 
   Port of AIEQ-Core EpistemicLedger.
+
+  ## Instances (item 19)
+
+  The Ledger is NOT a singleton by construction: `start_link/1`
+  accepts `:name`, and this module keeps no module-level global
+  state (no ETS tables, no Agents, no `:persistent_term`, no
+  process registration beyond the GenServer name itself). Multiple
+  instances with distinct names run concurrently without
+  interference -- proven by `WsBMultiInstanceTest` -- provided each
+  instance has its OWN `:path`: two instances sharing one path
+  share one file, and the last writer wins.
+
+  Known exception OUTSIDE this module: `Vaos.Ledger.Experiment.Scorer`
+  caches scores in a single global ETS table (`:scorer_cache`)
+  shared by every caller in the VM. That table belongs to the
+  Scorer workstream and is intentionally not touched here.
+
+  ## Supervisor restart semantics
+
+  Run the Ledger under a supervisor in the usual way
+  (`{Vaos.Ledger.Epistemic.Ledger, path: ..., name: ...}` in a
+  children list; `use GenServer` provides `child_spec/1`).
+
+  Every mutating call persists the new state to `:path` BEFORE
+  replying to its caller. Therefore, on a crash + supervisor
+  restart, `init/1` reloads the file and every ACKNOWLEDGED write
+  is present. A call that was in flight when the process died was
+  never acknowledged; its caller sees an exit and must retry --
+  the retried call either finds its effect already persisted
+  (if the crash happened after persist but before the reply) or
+  applies it fresh. With the default supervisor restart intensity,
+  a corrupt ledger file (see items 6/7: load errors are hard
+  errors) will exhaust restarts and take the supervisor down
+  rather than silently starting empty -- that is deliberate.
   """
 
   use GenServer
