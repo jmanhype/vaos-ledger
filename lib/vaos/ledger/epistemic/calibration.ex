@@ -113,6 +113,7 @@ defmodule Vaos.Ledger.Epistemic.Calibration do
   def brier([]), do: nil
 
   def brier(pairs) when is_list(pairs) do
+    pairs = normalize_pairs(pairs)
     sum = Enum.reduce(pairs, 0.0, fn {s, o}, acc -> acc + (s - o) * (s - o) end)
     sum / length(pairs)
   end
@@ -146,6 +147,7 @@ defmodule Vaos.Ledger.Epistemic.Calibration do
   def ece([], _bins), do: nil
 
   def ece(pairs, bins) when is_list(pairs) and is_integer(bins) and bins > 0 do
+    pairs = normalize_pairs(pairs)
     n = length(pairs)
 
     pairs
@@ -161,7 +163,7 @@ defmodule Vaos.Ledger.Epistemic.Calibration do
   # -- fitted-map application --
 
   defp apply_fitted(%{type: :platt, a: a, b: b}, score) do
-    Models.clamp(1.0 / (1.0 + :math.exp(a * score + b)))
+    Models.clamp(logistic(-(a * score + b)))
   end
 
   defp apply_fitted(%{type: :isotonic, blocks: blocks}, score) do
@@ -176,11 +178,21 @@ defmodule Vaos.Ledger.Epistemic.Calibration do
   defp platt_fit([]), do: {0.0, 0.0}
 
   defp platt_fit(pairs) do
+    # Platt's target smoothing: replace hard 0/1 targets with
+    # (N+ + 1)/(N+ + 2) and 1/(N- + 2). Without it, separable data
+    # (e.g. all outcomes identical) drives the Newton steps to
+    # infinity.
+    n_pos = Enum.count(pairs, fn {_s, o} -> o == 1 end)
+    n_neg = length(pairs) - n_pos
+    hi = (n_pos + 1) / (n_pos + 2)
+    lo = 1.0 / (n_neg + 2)
+    smoothed = Enum.map(pairs, fn {s, o} -> {s, if(o == 1, do: hi, else: lo)} end)
+
     # Initialize b so the map starts near the base rate.
     rate = Enum.sum(Enum.map(pairs, &elem(&1, 1))) / length(pairs)
     rate = min(max(rate, 1.0e-6), 1.0 - 1.0e-6)
     b0 = -:math.log(rate / (1.0 - rate))
-    platt_newton(pairs, {0.0, b0}, 0, 100)
+    platt_newton(smoothed, {0.0, b0}, 0, 100)
   end
 
   defp platt_newton(_pairs, params, iter, max_iter) when iter >= max_iter, do: params
@@ -188,7 +200,7 @@ defmodule Vaos.Ledger.Epistemic.Calibration do
   defp platt_newton(pairs, {a, b}, iter, max_iter) do
     {ga, gb, haa, hab, hbb} =
       Enum.reduce(pairs, {0.0, 0.0, 0.0, 0.0, 0.0}, fn {s, o}, {ga, gb, haa, hab, hbb} ->
-        p = 1.0 / (1.0 + :math.exp(a * s + b))
+        p = logistic(-(a * s + b))
         d = p - o
         w = max(p * (1.0 - p), 1.0e-9)
         {ga + d * s, gb + d, haa + w * s * s, hab + w * s, hbb + w}
@@ -204,10 +216,10 @@ defmodule Vaos.Ledger.Epistemic.Calibration do
     else
       da = (hbb * ga - hab * gb) / det
       db = (haa * gb - hab * ga) / det
-      # Damping keeps early steps from overshooting on separable data.
+      # Damping + step clamping keep steps bounded on hard data.
       step = 1.0 / (1.0 + iter * 0.05)
-      a2 = a - step * da
-      b2 = b - step * db
+      a2 = a - step * clamp_step(da)
+      b2 = b - step * clamp_step(db)
 
       if abs(da) < 1.0e-8 and abs(db) < 1.0e-8 do
         {a2, b2}
@@ -216,6 +228,13 @@ defmodule Vaos.Ledger.Epistemic.Calibration do
       end
     end
   end
+
+  defp clamp_step(x), do: min(max(x, -10.0), 10.0)
+
+  # Numerically safe logistic.
+  defp logistic(z) when z > 500.0, do: 1.0
+  defp logistic(z) when z < -500.0, do: 0.0
+  defp logistic(z), do: 1.0 / (1.0 + :math.exp(-z))
 
   # -- Isotonic regression: pool adjacent violators --
 
@@ -242,6 +261,10 @@ defmodule Vaos.Ledger.Epistemic.Calibration do
   end
 
   defp merge_violators(blocks), do: blocks
+
+  defp normalize_pairs(pairs) do
+    Enum.map(pairs, fn {s, o} -> {Models.clamp(s / 1.0), normalize_outcome(o)} end)
+  end
 
   defp normalize_outcome(true), do: 1
   defp normalize_outcome(false), do: 0
