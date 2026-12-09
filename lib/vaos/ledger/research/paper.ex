@@ -9,7 +9,16 @@ defmodule Vaos.Ledger.Research.Paper do
 
   require Logger
 
-  defstruct [:title, :abstract, :introduction, :methods, :results, :conclusions, :keywords, bibliography: []]
+  defstruct [
+    :title,
+    :abstract,
+    :introduction,
+    :methods,
+    :results,
+    :conclusions,
+    :keywords,
+    bibliography: []
+  ]
 
   @type llm_fn :: (String.t() -> {:ok, String.t()} | {:error, term()})
 

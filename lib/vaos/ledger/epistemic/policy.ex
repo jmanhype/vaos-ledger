@@ -6,9 +6,12 @@ defmodule Vaos.Ledger.Epistemic.Policy do
   Port of AIEQ-Core ExpectedInformationGainPolicy.
   """
 
-  alias Vaos.Ledger.Epistemic.Models
+  alias Vaos.Ledger.Epistemic.{EIG, Models}
 
-  @type option :: {:limit, pos_integer()}
+  @type option ::
+          {:limit, pos_integer()}
+          | {:eig_models, map()}
+          | {:open_directions, boolean()}
 
   @doc """
   Rank actions by expected information gain.
@@ -17,11 +20,44 @@ defmodule Vaos.Ledger.Epistemic.Policy do
   It must NOT be called from within the Ledger GenServer process itself,
   or it will deadlock. Always call from an external process.
   """
-  @spec rank_actions(GenServer.server(), list(option())) :: list(Vaos.Ledger.Epistemic.Models.ActionProposal.t())
+  @doc """
+  ## Options
+    * `:limit` — max proposals returned (default 10)
+    * `:eig_models` — (item 29) real-EIG outcome models, shaped as
+      `%{claim_id => %{beliefs: %{claim_id => probability},
+      actions: %{action_type => %{observations: [%{id: term,
+      likelihoods: %{claim_id => float}}]}}}}`. For claims sharing a
+      `metadata["competing_set"]` tag, when a model is supplied for a
+      claim/action, that proposal's score is the claim's normalized
+      EIG (`EIG / prior_entropy`, in [0, 1]) computed by
+      `Vaos.Ledger.Epistemic.EIG` instead of the heuristic feature
+      blend. Without a model, the heuristic is used unchanged.
+    * `:open_directions` — (item 30) when `true`, Policy consumes the
+      ledger's computed open-directions register
+      (`Vaos.Ledger.Epistemic.RevisionGraph.open_directions/1`, via
+      `Ledger.open_directions/1`): each open direction on a claim
+      adds 0.05 (capped at 0.20) to that claim's `run_experiment`
+      proposal score, and the direction kinds are named in the
+      proposal's reason. Default `false`: scores and reasons are
+      exactly the pre-item-30 heuristic.
+  """
+  @spec rank_actions(GenServer.server(), list(option())) ::
+          list(Vaos.Ledger.Epistemic.Models.ActionProposal.t())
   def rank_actions(ledger, opts \\ []) do
+    ensure_not_called_from_ledger!(ledger)
     limit = Keyword.get(opts, :limit, 10)
+    eig_models = Keyword.get(opts, :eig_models, %{})
 
     claims = GenServer.call(ledger, :list_claims, 5_000)
+
+    directions_by_claim =
+      if Keyword.get(opts, :open_directions, false) do
+        ledger
+        |> GenServer.call(:open_directions, 5_000)
+        |> Enum.group_by(& &1.claim_id)
+      else
+        %{}
+      end
 
     proposals =
       Enum.flat_map(claims, fn claim ->
@@ -29,7 +65,14 @@ defmodule Vaos.Ledger.Epistemic.Policy do
           []
         else
           metrics = GenServer.call(ledger, {:claim_metrics, claim.id}, 5_000)
-          build_proposals_for_claim(claim, metrics, ledger)
+
+          claim
+          |> build_proposals_for_claim(
+            metrics,
+            ledger,
+            Map.get(directions_by_claim, claim.id, [])
+          )
+          |> apply_eig_models(claim, eig_models)
         end
       end)
 
@@ -38,8 +81,32 @@ defmodule Vaos.Ledger.Epistemic.Policy do
     |> Enum.take(limit)
   end
 
-  defp build_proposals_for_claim(claim, metrics, _ledger) do
-    uncertainty = metrics["uncertainty"] || 0.5
+  # Item 9: enforce the no-call-from-inside-the-Ledger rule. If the
+  # caller IS the ledger process, the GenServer.call below would wait
+  # on itself forever; fail fast with a clear error instead.
+  defp ensure_not_called_from_ledger!(ledger) do
+    ledger_pid =
+      cond do
+        is_pid(ledger) -> ledger
+        is_atom(ledger) -> Process.whereis(ledger)
+        is_tuple(ledger) -> nil
+        true -> nil
+      end
+
+    if ledger_pid != nil and ledger_pid == self() do
+      raise ArgumentError,
+            "Policy.rank_actions/2 must not be called from inside the Ledger process " <>
+              "(it would deadlock waiting on its own GenServer.call); call it from an external process"
+    end
+
+    :ok
+  end
+
+  defp build_proposals_for_claim(claim, metrics, _ledger, directions \\ []) do
+    # Item 2: uncertainty was split into ignorance (evidence mass) and
+    # disagreement (support/contra balance); Policy consumes the split.
+    ignorance = metrics["ignorance"] || 1.0
+    disagreement = metrics["disagreement"] || 0.0
     attack_pressure = metrics["open_attack_load"] || 0.0
     support_signal = Models.clamp(metrics["support_score"] || 0.0)
     contradict_signal = Models.clamp(metrics["contradict_score"] || 0.0)
@@ -53,7 +120,8 @@ defmodule Vaos.Ledger.Epistemic.Policy do
     # Run experiment proposal
     experiment_score =
       Models.clamp(
-        0.40 * uncertainty +
+        0.20 * ignorance +
+          0.20 * disagreement +
           0.25 * claim.novelty +
           0.20 * claim.falsifiability +
           0.15 * attack_pressure +
@@ -61,6 +129,26 @@ defmodule Vaos.Ledger.Epistemic.Policy do
           0.22 * series_failure_pressure +
           0.08 * series_momentum
       )
+
+    # Item 30: the open-directions register feeds the experiment
+    # proposal when the caller opted in — each unresolved direction
+    # is a concrete reason an experiment on this claim is valuable.
+    direction_boost = min(0.05 * length(directions), 0.20)
+    experiment_score = Models.clamp(experiment_score + direction_boost)
+
+    direction_note =
+      case directions do
+        [] ->
+          ""
+
+        _ ->
+          " Open directions: " <>
+            (directions
+             |> Enum.map(& &1.kind)
+             |> Enum.uniq()
+             |> Enum.map_join(", ", &Atom.to_string/1)) <>
+            "."
+      end
 
     experiment_proposal =
       Models.ActionProposal.new(
@@ -71,7 +159,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
         priority: priority(experiment_score),
         reason:
           "Novel claim remains unresolved; a bounded experiment should move " <>
-            "belief faster than more debate."
+            "belief faster than more debate." <> direction_note
       )
 
     proposals = [experiment_proposal | proposals]
@@ -82,7 +170,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
         assumption_score =
           Models.clamp(
             0.50 * metrics["highest_risk_assumption_risk"] +
-              0.25 * uncertainty +
+              0.25 * disagreement +
               0.15 * claim.novelty +
               0.10 * attack_pressure +
               0.14 * series_failure_pressure +
@@ -112,7 +200,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
         attack_score =
           Models.clamp(
             0.55 * attack_pressure +
-              0.20 * uncertainty +
+              0.20 * disagreement +
               0.15 * claim.falsifiability +
               0.10 * claim.novelty
           )
@@ -141,7 +229,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
           Models.clamp(
             0.40 * abs(support_signal - contradict_signal) +
               0.25 * claim.novelty +
-              0.20 * uncertainty +
+              0.20 * ignorance +
               0.15 * claim.falsifiability +
               0.08 * series_failure_pressure +
               if(series_plateau, do: 0.10, else: 0.0)
@@ -172,7 +260,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
             0.45 * support_signal +
               0.25 * claim.novelty +
               0.20 * claim.falsifiability +
-              0.10 * uncertainty +
+              0.10 * ignorance +
               0.12 * series_momentum -
               0.10 * series_failure_pressure
           )
@@ -267,6 +355,43 @@ defmodule Vaos.Ledger.Epistemic.Policy do
       best_improvement = metrics["autoresearch_series_best_improvement_bpb"]
 
       run_count >= 4 and stagnation_count >= 4 and best_improvement <= 0.0005
+    end
+  end
+
+  # Item 29: replace heuristic scores with normalized real EIG for
+  # proposals whose claim/action has a supplied outcome model.
+  defp apply_eig_models(proposals, claim, eig_models) do
+    case Map.get(eig_models, claim.id) do
+      %{beliefs: beliefs, actions: actions} ->
+        Enum.map(proposals, fn proposal ->
+          case Map.get(actions, proposal.action_type) do
+            nil ->
+              proposal
+
+            action_model ->
+              analysis = EIG.analyze(beliefs, action_model)
+
+              normalized =
+                if analysis.prior_entropy > 0.0 do
+                  Models.clamp(analysis.eig / analysis.prior_entropy)
+                else
+                  0.0
+                end
+
+              %{
+                proposal
+                | expected_information_gain: normalized,
+                  priority: priority(normalized),
+                  reason:
+                    proposal.reason <>
+                      " [EIG: #{:erlang.float_to_binary(analysis.eig, decimals: 3)} bits over competing set " <>
+                      "#{inspect(claim.metadata["competing_set"])}.]"
+              }
+          end
+        end)
+
+      _ ->
+        proposals
     end
   end
 

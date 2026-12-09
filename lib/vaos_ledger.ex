@@ -57,9 +57,15 @@ defmodule VaosLedger do
   defdelegate list_protocols(), to: Vaos.Ledger.Epistemic.Ledger
   defdelegate record_decision(proposal, opts), to: Vaos.Ledger.Epistemic.Ledger
   defdelegate record_execution(attrs), to: Vaos.Ledger.Epistemic.Ledger
-  defdelegate link_hypothesis_to_claim(hypothesis_id, claim_id, status), to: Vaos.Ledger.Epistemic.Ledger
+
+  defdelegate link_hypothesis_to_claim(hypothesis_id, claim_id, status),
+    to: Vaos.Ledger.Epistemic.Ledger
+
   defdelegate link_input_to_claim(input_id, claim_id), to: Vaos.Ledger.Epistemic.Ledger
-  defdelegate link_protocol_to_claim(protocol_id, claim_id, status), to: Vaos.Ledger.Epistemic.Ledger
+
+  defdelegate link_protocol_to_claim(protocol_id, claim_id, status),
+    to: Vaos.Ledger.Epistemic.Ledger
+
   defdelegate refresh_all(), to: Vaos.Ledger.Epistemic.Ledger
   defdelegate refresh_claim(claim_id), to: Vaos.Ledger.Epistemic.Ledger
   defdelegate claim_metrics(claim_id), to: Vaos.Ledger.Epistemic.Ledger
@@ -74,7 +80,10 @@ defmodule VaosLedger do
 
   # Experiment modules
   defdelegate meets_threshold?(best_score, baseline_score), to: Vaos.Ledger.Experiment.Verdict
-  defdelegate keep_candidate?(candidate, best_score, baseline_score), to: Vaos.Ledger.Experiment.Verdict
+
+  defdelegate keep_candidate?(candidate, best_score, baseline_score),
+    to: Vaos.Ledger.Experiment.Verdict
+
   defdelegate improvement(score, baseline), to: Vaos.Ledger.Experiment.Verdict
   defdelegate format_verdict(verdict, score, baseline), to: Vaos.Ledger.Experiment.Verdict
 

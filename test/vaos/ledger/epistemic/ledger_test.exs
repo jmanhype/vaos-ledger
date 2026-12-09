@@ -9,16 +9,19 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
       GenServer.stop(pid)
     end
 
-    path = Path.join(System.tmp_dir!(), "ledger_test_#{:rand.uniform(999999)}.json")
+    path = Path.join(System.tmp_dir!(), "ledger_test_#{:rand.uniform(999_999)}.json")
     {:ok, _pid} = Ledger.start_link(path: path)
+
     on_exit(fn ->
       try do
         if pid = GenServer.whereis(Ledger), do: GenServer.stop(pid)
       catch
         :exit, _ -> :ok
       end
+
       File.rm(path)
     end)
+
     %{path: path}
   end
 
@@ -56,10 +59,14 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
     end
 
     test "adds claim with tags and metadata" do
-      claim = Ledger.add_claim(
-        title: "T", statement: "S",
-        tags: ["a", "b"], metadata: %{"key" => "val"}
-      )
+      claim =
+        Ledger.add_claim(
+          title: "T",
+          statement: "S",
+          tags: ["a", "b"],
+          metadata: %{"key" => "val"}
+        )
+
       assert claim.tags == ["a", "b"]
       assert claim.metadata == %{"key" => "val"}
     end
@@ -110,10 +117,16 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "add_evidence/1" do
     test "adds evidence to existing claim" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      evidence = Ledger.add_evidence(
-        claim_id: claim.id, summary: "Found evidence",
-        direction: :support, strength: 0.9, confidence: 0.8
-      )
+
+      evidence =
+        Ledger.add_evidence(
+          claim_id: claim.id,
+          summary: "Found evidence",
+          direction: :support,
+          strength: 0.9,
+          confidence: 0.8
+        )
+
       assert evidence.direction == :support
       assert evidence.strength == 0.9
     end
@@ -136,9 +149,14 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "add_artifact/1" do
     test "adds artifact to existing claim" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      artifact = Ledger.add_artifact(
-        claim_id: claim.id, kind: :method, title: "Method A"
-      )
+
+      artifact =
+        Ledger.add_artifact(
+          claim_id: claim.id,
+          kind: :method,
+          title: "Method A"
+        )
+
       assert artifact.kind == :method
       assert artifact.title == "Method A"
     end
@@ -146,9 +164,13 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
 
   describe "register_input/1" do
     test "registers an input artifact" do
-      input = Ledger.register_input(
-        title: "Paper X", input_type: "paper", content: "content here"
-      )
+      input =
+        Ledger.register_input(
+          title: "Paper X",
+          input_type: "paper",
+          content: "content here"
+        )
+
       assert input.title == "Paper X"
       assert input.input_type == "paper"
     end
@@ -157,9 +179,14 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "add_hypothesis/1" do
     test "adds hypothesis linked to input" do
       input = Ledger.register_input(title: "I", input_type: "paper", content: "C")
-      hyp = Ledger.add_hypothesis(
-        input_id: input.id, title: "Hyp 1", statement: "Hypothesis"
-      )
+
+      hyp =
+        Ledger.add_hypothesis(
+          input_id: input.id,
+          title: "Hyp 1",
+          statement: "Hypothesis"
+        )
+
       assert hyp.input_id == input.id
       assert hyp.title == "Hyp 1"
     end
@@ -174,10 +201,14 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
     test "adds protocol draft" do
       input = Ledger.register_input(title: "I", input_type: "paper", content: "C")
       hyp = Ledger.add_hypothesis(input_id: input.id, title: "H", statement: "S")
-      proto = Ledger.add_protocol_draft(
-        input_id: input.id, hypothesis_id: hyp.id,
-        recommended_mode: "ml_research"
-      )
+
+      proto =
+        Ledger.add_protocol_draft(
+          input_id: input.id,
+          hypothesis_id: hyp.id,
+          recommended_mode: "ml_research"
+        )
+
       assert proto.input_id == input.id
       assert proto.hypothesis_id == hyp.id
       assert proto.status == :draft
@@ -187,10 +218,14 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
       input1 = Ledger.register_input(title: "I1", input_type: "paper", content: "C")
       input2 = Ledger.register_input(title: "I2", input_type: "paper", content: "C")
       hyp = Ledger.add_hypothesis(input_id: input1.id, title: "H", statement: "S")
-      result = Ledger.add_protocol_draft(
-        input_id: input2.id, hypothesis_id: hyp.id,
-        recommended_mode: "ml_research"
-      )
+
+      result =
+        Ledger.add_protocol_draft(
+          input_id: input2.id,
+          hypothesis_id: hyp.id,
+          recommended_mode: "ml_research"
+        )
+
       assert result == {:error, :input_hypothesis_mismatch}
     end
   end
@@ -198,9 +233,15 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "register_target/1" do
     test "registers target for claim" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      target = Ledger.register_target(
-        claim_id: claim.id, mode: "optimize", target_type: "code", title: "Target"
-      )
+
+      target =
+        Ledger.register_target(
+          claim_id: claim.id,
+          mode: "optimize",
+          target_type: "code",
+          title: "Target"
+        )
+
       assert target.mode == "optimize"
       assert target.target_type == "code"
     end
@@ -209,13 +250,23 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "register_eval_suite/1" do
     test "registers eval suite for claim and target" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      target = Ledger.register_target(
-        claim_id: claim.id, mode: "optimize", target_type: "code", title: "T"
-      )
-      suite = Ledger.register_eval_suite(
-        claim_id: claim.id, target_id: target.id,
-        name: "Suite1", compatible_target_type: "code"
-      )
+
+      target =
+        Ledger.register_target(
+          claim_id: claim.id,
+          mode: "optimize",
+          target_type: "code",
+          title: "T"
+        )
+
+      suite =
+        Ledger.register_eval_suite(
+          claim_id: claim.id,
+          target_id: target.id,
+          name: "Suite1",
+          compatible_target_type: "code"
+        )
+
       assert suite.name == "Suite1"
     end
   end
@@ -223,13 +274,23 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "add_mutation_candidate/1" do
     test "adds mutation candidate" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      target = Ledger.register_target(
-        claim_id: claim.id, mode: "optimize", target_type: "code", title: "T"
-      )
-      cand = Ledger.add_mutation_candidate(
-        claim_id: claim.id, target_id: target.id,
-        summary: "Mutation 1", content: "code here"
-      )
+
+      target =
+        Ledger.register_target(
+          claim_id: claim.id,
+          mode: "optimize",
+          target_type: "code",
+          title: "T"
+        )
+
+      cand =
+        Ledger.add_mutation_candidate(
+          claim_id: claim.id,
+          target_id: target.id,
+          summary: "Mutation 1",
+          content: "code here"
+        )
+
       assert cand.summary == "Mutation 1"
       assert cand.review_status == :pending
     end
@@ -238,22 +299,43 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "record_eval_run/1" do
     test "records eval run" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      target = Ledger.register_target(
-        claim_id: claim.id, mode: "optimize", target_type: "code", title: "T"
-      )
-      suite = Ledger.register_eval_suite(
-        claim_id: claim.id, target_id: target.id,
-        name: "S", compatible_target_type: "code"
-      )
-      cand = Ledger.add_mutation_candidate(
-        claim_id: claim.id, target_id: target.id,
-        summary: "M", content: "C"
-      )
-      run = Ledger.record_eval_run(
-        claim_id: claim.id, target_id: target.id,
-        suite_id: suite.id, candidate_id: cand.id,
-        case_id: "case_1", run_index: 1, score: 0.85, passed: true
-      )
+
+      target =
+        Ledger.register_target(
+          claim_id: claim.id,
+          mode: "optimize",
+          target_type: "code",
+          title: "T"
+        )
+
+      suite =
+        Ledger.register_eval_suite(
+          claim_id: claim.id,
+          target_id: target.id,
+          name: "S",
+          compatible_target_type: "code"
+        )
+
+      cand =
+        Ledger.add_mutation_candidate(
+          claim_id: claim.id,
+          target_id: target.id,
+          summary: "M",
+          content: "C"
+        )
+
+      run =
+        Ledger.record_eval_run(
+          claim_id: claim.id,
+          target_id: target.id,
+          suite_id: suite.id,
+          candidate_id: cand.id,
+          case_id: "case_1",
+          run_index: 1,
+          score: 0.85,
+          passed: true
+        )
+
       assert run.score == 0.85
       assert run.passed == true
     end
@@ -262,13 +344,23 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "promote_candidate/2" do
     test "promotes a candidate to a target" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      target = Ledger.register_target(
-        claim_id: claim.id, mode: "optimize", target_type: "code", title: "T"
-      )
-      cand = Ledger.add_mutation_candidate(
-        claim_id: claim.id, target_id: target.id,
-        summary: "M", content: "C"
-      )
+
+      target =
+        Ledger.register_target(
+          claim_id: claim.id,
+          mode: "optimize",
+          target_type: "code",
+          title: "T"
+        )
+
+      cand =
+        Ledger.add_mutation_candidate(
+          claim_id: claim.id,
+          target_id: target.id,
+          summary: "M",
+          content: "C"
+        )
+
       updated = Ledger.promote_candidate(target.id, cand.id)
       assert updated.promoted_candidate_id == cand.id
     end
@@ -306,29 +398,46 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "record_decision/2 and record_execution/1" do
     test "records decision and execution" do
       claim = Ledger.add_claim(title: "T", statement: "S")
+
       proposal = %Vaos.Ledger.Epistemic.Models.ActionProposal{
-        claim_id: claim.id, claim_title: "T",
-        action_type: :run_experiment, expected_information_gain: 0.8,
-        priority: "now", reason: "test", executor: :manual,
-        mode: "ml_research", stage: "exploration", command_hint: "do it"
+        claim_id: claim.id,
+        claim_title: "T",
+        action_type: :run_experiment,
+        expected_information_gain: 0.8,
+        priority: "now",
+        reason: "test",
+        executor: :manual,
+        mode: "ml_research",
+        stage: "exploration",
+        command_hint: "do it"
       }
+
       decision = Ledger.record_decision(proposal)
       assert decision.action_type == :run_experiment
 
-      execution = Ledger.record_execution(
-        decision_id: decision.id, status: :succeeded,
-        notes: "Done", runtime_seconds: 5.0
-      )
+      execution =
+        Ledger.record_execution(
+          decision_id: decision.id,
+          status: :succeeded,
+          notes: "Done",
+          runtime_seconds: 5.0
+        )
+
       assert execution.status == :succeeded
       assert execution.claim_id == claim.id
     end
 
     test "records execution without decision" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      execution = Ledger.record_execution(
-        claim_id: claim.id, action_type: :run_experiment,
-        status: :succeeded, notes: "Direct"
-      )
+
+      execution =
+        Ledger.record_execution(
+          claim_id: claim.id,
+          action_type: :run_experiment,
+          status: :succeeded,
+          notes: "Direct"
+        )
+
       assert execution.status == :succeeded
       assert execution.claim_id == claim.id
     end
@@ -368,21 +477,40 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
       Ledger.add_artifact(claim_id: claim.id, kind: :method, title: "M")
       input = Ledger.register_input(title: "I", input_type: "paper", content: "C")
       Ledger.add_hypothesis(input_id: input.id, title: "H", statement: "HS")
-      target = Ledger.register_target(
-        claim_id: claim.id, mode: "opt", target_type: "code", title: "T"
-      )
-      suite = Ledger.register_eval_suite(
-        claim_id: claim.id, target_id: target.id,
-        name: "S", compatible_target_type: "code"
-      )
-      cand = Ledger.add_mutation_candidate(
-        claim_id: claim.id, target_id: target.id,
-        summary: "M", content: "C"
-      )
+
+      target =
+        Ledger.register_target(
+          claim_id: claim.id,
+          mode: "opt",
+          target_type: "code",
+          title: "T"
+        )
+
+      suite =
+        Ledger.register_eval_suite(
+          claim_id: claim.id,
+          target_id: target.id,
+          name: "S",
+          compatible_target_type: "code"
+        )
+
+      cand =
+        Ledger.add_mutation_candidate(
+          claim_id: claim.id,
+          target_id: target.id,
+          summary: "M",
+          content: "C"
+        )
+
       Ledger.record_eval_run(
-        claim_id: claim.id, target_id: target.id,
-        suite_id: suite.id, candidate_id: cand.id,
-        case_id: "c1", run_index: 1, score: 0.9, passed: true
+        claim_id: claim.id,
+        target_id: target.id,
+        suite_id: suite.id,
+        candidate_id: cand.id,
+        case_id: "c1",
+        run_index: 1,
+        score: 0.9,
+        passed: true
       )
 
       Ledger.save()
@@ -407,8 +535,22 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "claim_metrics/1" do
     test "computes metrics for claim with evidence" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      Ledger.add_evidence(claim_id: claim.id, summary: "E1", direction: :support, strength: 0.8, confidence: 0.9)
-      Ledger.add_evidence(claim_id: claim.id, summary: "E2", direction: :contradict, strength: 0.3, confidence: 0.5)
+
+      Ledger.add_evidence(
+        claim_id: claim.id,
+        summary: "E1",
+        direction: :support,
+        strength: 0.8,
+        confidence: 0.9
+      )
+
+      Ledger.add_evidence(
+        claim_id: claim.id,
+        summary: "E2",
+        direction: :contradict,
+        strength: 0.3,
+        confidence: 0.5
+      )
 
       metrics = Ledger.claim_metrics(claim.id)
       assert metrics["evidence_count"] == 2
@@ -420,8 +562,10 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
 
     test "returns defaults for nonexistent claim" do
       metrics = Ledger.claim_metrics("nonexistent")
-      assert metrics["belief"] == 0.0
+      assert metrics["belief"] == 0.5
       assert metrics["uncertainty"] == 1.0
+      assert metrics["ignorance"] == 1.0
+      assert metrics["disagreement"] == 0.0
     end
 
     test "old evidence has lower effective weight than fresh evidence" do
@@ -429,10 +573,16 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
 
       # Add evidence with a backdated created_at (2 years ago)
       two_years_ago = DateTime.utc_now() |> DateTime.add(-730, :day) |> DateTime.to_iso8601()
-      old_evidence = Ledger.add_evidence(
-        claim_id: claim.id, summary: "Old finding", direction: :support,
-        strength: 0.8, confidence: 0.8
-      )
+
+      old_evidence =
+        Ledger.add_evidence(
+          claim_id: claim.id,
+          summary: "Old finding",
+          direction: :support,
+          strength: 0.8,
+          confidence: 0.8
+        )
+
       # Manually backdate via GenServer state (evidence is immutable through API)
       :sys.replace_state(Ledger, fn state ->
         e = Map.get(state.evidence, old_evidence.id)
@@ -445,8 +595,11 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
 
       # Add fresh evidence with same strength/confidence
       Ledger.add_evidence(
-        claim_id: claim.id, summary: "Fresh finding", direction: :support,
-        strength: 0.8, confidence: 0.8
+        claim_id: claim.id,
+        summary: "Fresh finding",
+        direction: :support,
+        strength: 0.8,
+        confidence: 0.8
       )
 
       metrics_both = Ledger.claim_metrics(claim.id)
@@ -455,24 +608,30 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
       # Fresh evidence should contribute more than 2-year-old evidence
       # 2-year-old evidence decayed by 2^(-730/365) = 2^(-2) = 0.25
       assert fresh_contribution > old_support,
-        "fresh evidence (#{fresh_contribution}) should outweigh 2-year-old evidence (#{old_support})"
+             "fresh evidence (#{fresh_contribution}) should outweigh 2-year-old evidence (#{old_support})"
     end
 
     test "formal_math claims bypass temporal decay" do
       # Mathematical proofs don't decay — a valid proof from 5 years ago is still valid
-      claim = Ledger.add_claim(
-        title: "Fermat's Last Theorem",
-        statement: "No three positive integers satisfy a^n + b^n = c^n for n > 2",
-        metadata: %{"domain" => "formal_math"}
-      )
+      claim =
+        Ledger.add_claim(
+          title: "Fermat's Last Theorem",
+          statement: "No three positive integers satisfy a^n + b^n = c^n for n > 2",
+          metadata: %{"domain" => "formal_math"}
+        )
 
-      evidence = Ledger.add_evidence(
-        claim_id: claim.id, summary: "Wiles 1995 proof",
-        direction: :support, strength: 0.9, confidence: 0.9
-      )
+      evidence =
+        Ledger.add_evidence(
+          claim_id: claim.id,
+          summary: "Wiles 1995 proof",
+          direction: :support,
+          strength: 0.9,
+          confidence: 0.9
+        )
 
       # Backdate evidence to 5 years ago
       five_years_ago = DateTime.utc_now() |> DateTime.add(-1825, :day) |> DateTime.to_iso8601()
+
       :sys.replace_state(Ledger, fn state ->
         e = Map.get(state.evidence, evidence.id)
         put_in(state, [:evidence, evidence.id], %{e | created_at: five_years_ago})
@@ -484,23 +643,29 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
       # confidence ceiling caps at 0.8 (manual source), so max weight = 0.9 * 0.8 = 0.72
       # Without decay bypass, weight would be 0.72 * 2^(-1825/365) = 0.72 * 0.03 ≈ 0.02
       assert metrics["support_score"] > 0.5,
-        "formal_math evidence should not decay (got #{metrics["support_score"]})"
+             "formal_math evidence should not decay (got #{metrics["support_score"]})"
     end
 
     test "ml_research claims decay faster (180-day half-life)" do
-      claim = Ledger.add_claim(
-        title: "BERT outperforms baselines",
-        statement: "BERT achieves SOTA on GLUE",
-        metadata: %{"domain" => "ml_research"}
-      )
+      claim =
+        Ledger.add_claim(
+          title: "BERT outperforms baselines",
+          statement: "BERT achieves SOTA on GLUE",
+          metadata: %{"domain" => "ml_research"}
+        )
 
-      evidence = Ledger.add_evidence(
-        claim_id: claim.id, summary: "Benchmark result",
-        direction: :support, strength: 0.8, confidence: 0.8
-      )
+      evidence =
+        Ledger.add_evidence(
+          claim_id: claim.id,
+          summary: "Benchmark result",
+          direction: :support,
+          strength: 0.8,
+          confidence: 0.8
+        )
 
       # Backdate to 1 year ago
       one_year_ago = DateTime.utc_now() |> DateTime.add(-365, :day) |> DateTime.to_iso8601()
+
       :sys.replace_state(Ledger, fn state ->
         e = Map.get(state.evidence, evidence.id)
         put_in(state, [:evidence, evidence.id], %{e | created_at: one_year_ago})
@@ -512,7 +677,7 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
       # Decay: 2^(-365/180) ≈ 0.24. Max weight = 0.8 * 0.8 = 0.64
       # Expected: 0.64 * 0.24 ≈ 0.15
       assert metrics["support_score"] < 0.3,
-        "ml_research evidence should decay fast (got #{metrics["support_score"]})"
+             "ml_research evidence should decay fast (got #{metrics["support_score"]})"
     end
   end
 
@@ -554,23 +719,39 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "upsert_artifact/1" do
     test "inserts new artifact when none exists" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      artifact = Ledger.upsert_artifact(
-        claim_id: claim.id, kind: :method, title: "M1",
-        content: "content", source_path: "/a/b"
-      )
+
+      artifact =
+        Ledger.upsert_artifact(
+          claim_id: claim.id,
+          kind: :method,
+          title: "M1",
+          content: "content",
+          source_path: "/a/b"
+        )
+
       assert artifact.title == "M1"
     end
 
     test "updates existing artifact with same kind and source_path" do
       claim = Ledger.add_claim(title: "T", statement: "S")
+
       Ledger.upsert_artifact(
-        claim_id: claim.id, kind: :method, title: "M1",
-        content: "v1", source_path: "/a/b"
+        claim_id: claim.id,
+        kind: :method,
+        title: "M1",
+        content: "v1",
+        source_path: "/a/b"
       )
-      updated = Ledger.upsert_artifact(
-        claim_id: claim.id, kind: :method, title: "M1 Updated",
-        content: "v2", source_path: "/a/b"
-      )
+
+      updated =
+        Ledger.upsert_artifact(
+          claim_id: claim.id,
+          kind: :method,
+          title: "M1 Updated",
+          content: "v2",
+          source_path: "/a/b"
+        )
+
       assert updated.title == "M1 Updated"
       assert updated.content == "v2"
 
@@ -583,22 +764,33 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
   describe "list operations" do
     test "list_decisions returns all decisions" do
       claim = Ledger.add_claim(title: "T", statement: "S")
+
       proposal = %Vaos.Ledger.Epistemic.Models.ActionProposal{
-        claim_id: claim.id, claim_title: "T",
-        action_type: :run_experiment, expected_information_gain: 0.5,
-        priority: "now", reason: "r", executor: :manual,
-        mode: "m", stage: "s", command_hint: "c"
+        claim_id: claim.id,
+        claim_title: "T",
+        action_type: :run_experiment,
+        expected_information_gain: 0.5,
+        priority: "now",
+        reason: "r",
+        executor: :manual,
+        mode: "m",
+        stage: "s",
+        command_hint: "c"
       }
+
       Ledger.record_decision(proposal)
       assert length(Ledger.list_decisions()) == 1
     end
 
     test "list_executions returns all executions" do
       claim = Ledger.add_claim(title: "T", statement: "S")
+
       Ledger.record_execution(
-        claim_id: claim.id, action_type: :run_experiment,
+        claim_id: claim.id,
+        action_type: :run_experiment,
         status: :succeeded
       )
+
       assert length(Ledger.list_executions()) == 1
     end
 
@@ -633,69 +825,108 @@ defmodule Vaos.Ledger.Epistemic.LedgerTest do
     end
 
     test "register_target returns error for nonexistent claim" do
-      result = Ledger.register_target(
-        claim_id: "bad", mode: "opt", target_type: "code", title: "T"
-      )
+      result =
+        Ledger.register_target(
+          claim_id: "bad",
+          mode: "opt",
+          target_type: "code",
+          title: "T"
+        )
+
       assert result == {:error, :not_found}
     end
 
     test "register_eval_suite returns error for nonexistent claim" do
-      result = Ledger.register_eval_suite(
-        claim_id: "bad", target_id: "bad2",
-        name: "S", compatible_target_type: "code"
-      )
+      result =
+        Ledger.register_eval_suite(
+          claim_id: "bad",
+          target_id: "bad2",
+          name: "S",
+          compatible_target_type: "code"
+        )
+
       assert result == {:error, :not_found}
     end
 
     test "register_eval_suite returns error for nonexistent target" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      result = Ledger.register_eval_suite(
-        claim_id: claim.id, target_id: "bad2",
-        name: "S", compatible_target_type: "code"
-      )
+
+      result =
+        Ledger.register_eval_suite(
+          claim_id: claim.id,
+          target_id: "bad2",
+          name: "S",
+          compatible_target_type: "code"
+        )
+
       assert result == {:error, :not_found}
     end
 
     test "add_mutation_candidate returns error for nonexistent claim" do
-      result = Ledger.add_mutation_candidate(
-        claim_id: "bad", target_id: "bad2",
-        summary: "M", content: "C"
-      )
+      result =
+        Ledger.add_mutation_candidate(
+          claim_id: "bad",
+          target_id: "bad2",
+          summary: "M",
+          content: "C"
+        )
+
       assert result == {:error, :not_found}
     end
 
     test "add_mutation_candidate returns error for nonexistent target" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      result = Ledger.add_mutation_candidate(
-        claim_id: claim.id, target_id: "bad2",
-        summary: "M", content: "C"
-      )
+
+      result =
+        Ledger.add_mutation_candidate(
+          claim_id: claim.id,
+          target_id: "bad2",
+          summary: "M",
+          content: "C"
+        )
+
       assert result == {:error, :not_found}
     end
 
     test "record_eval_run returns error for nonexistent claim" do
-      result = Ledger.record_eval_run(
-        claim_id: "bad", target_id: "bad2",
-        suite_id: "bad3", candidate_id: "bad4",
-        case_id: "c1", run_index: 1, score: 0.5, passed: true
-      )
+      result =
+        Ledger.record_eval_run(
+          claim_id: "bad",
+          target_id: "bad2",
+          suite_id: "bad3",
+          candidate_id: "bad4",
+          case_id: "c1",
+          run_index: 1,
+          score: 0.5,
+          passed: true
+        )
+
       assert result == {:error, :not_found}
     end
 
     test "promote_candidate returns error for nonexistent target" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      target = Ledger.register_target(
-        claim_id: claim.id, mode: "opt", target_type: "code", title: "T"
-      )
+
+      target =
+        Ledger.register_target(
+          claim_id: claim.id,
+          mode: "opt",
+          target_type: "code",
+          title: "T"
+        )
+
       result = Ledger.promote_candidate(target.id, "bad_candidate")
       assert result == {:error, :not_found}
     end
 
     test "record_execution returns error for nonexistent claim_id" do
-      result = Ledger.record_execution(
-        claim_id: "bad_claim", action_type: :run_experiment,
-        status: :succeeded
-      )
+      result =
+        Ledger.record_execution(
+          claim_id: "bad_claim",
+          action_type: :run_experiment,
+          status: :succeeded
+        )
+
       assert result == {:error, :not_found}
     end
 

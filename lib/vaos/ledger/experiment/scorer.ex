@@ -8,7 +8,11 @@ defmodule Vaos.Ledger.Experiment.Scorer do
 
   alias Vaos.Ledger.Epistemic.Models
 
-  @type score_option :: {:fast, boolean()} | {:use_cache, boolean()} | {:llm_fn, (String.t() -> {:ok, String.t()} | {:error, term()})} | {:validate_fn, (map(), float() -> float())}
+  @type score_option ::
+          {:fast, boolean()}
+          | {:use_cache, boolean()}
+          | {:llm_fn, (String.t() -> {:ok, String.t()} | {:error, term()})}
+          | {:validate_fn, (map(), float() -> float())}
   @type score_result :: {:cached | :computed, float()}
 
   @doc """
@@ -32,8 +36,15 @@ defmodule Vaos.Ledger.Experiment.Scorer do
   @spec score_result(map(), list(score_option())) :: score_result()
   def score_result(result, opts \\ []) do
     fast = Keyword.get(opts, :fast, true)
-    use_cache = Keyword.get(opts, :use_cache, true)
     validate_fn = Keyword.get(opts, :validate_fn)
+    llm_fn = Keyword.get(opts, :llm_fn)
+
+    # Item 11: the cache key cannot capture which scoring path produced
+    # a value (LLM vs estimate) nor an adversarial validator's context,
+    # so caching is bypassed entirely whenever llm_fn or validate_fn
+    # is present. Otherwise the key includes a hash of the eval runs.
+    use_cache =
+      Keyword.get(opts, :use_cache, true) and is_nil(llm_fn) and is_nil(validate_fn)
 
     {status, raw_score} =
       if fast and use_cache do
@@ -205,7 +216,11 @@ defmodule Vaos.Ledger.Experiment.Scorer do
             Vaos.Ledger.Epistemic.Models.clamp(score)
 
           :error ->
-            Logger.warning("LLM score response did not start with a number: " <> inspect(String.slice(trimmed, 0, 100)))
+            Logger.warning(
+              "LLM score response did not start with a number: " <>
+                inspect(String.slice(trimmed, 0, 100))
+            )
+
             estimate_score(execution_record, eval_runs)
         end
 
@@ -219,42 +234,81 @@ defmodule Vaos.Ledger.Experiment.Scorer do
     execution_record = Map.get(result, :execution_record)
     content = Map.get(result, :content, "")
 
+    # Item 11: eval runs materially change the estimate (eval_factor),
+    # so they are part of the key. Only id/score/passed/candidate are
+    # hashed — the fields estimate_score/2 actually consumes (score and
+    # passed; the random run id is deliberately excluded so the same
+    # eval outcome set hits the same entry).
+    eval_fingerprint =
+      result
+      |> Map.get(:eval_runs, [])
+      |> Enum.map(fn run ->
+        {Map.get(run, :score), Map.get(run, :passed), Map.get(run, :candidate_id)}
+      end)
+      |> Enum.sort()
+      |> :erlang.term_to_binary()
+
     hash =
-      :crypto.hash(:sha256, content <> Atom.to_string(execution_record.status))
+      :crypto.hash(
+        :sha256,
+        content <> Atom.to_string(execution_record.status) <> eval_fingerprint
+      )
       |> Base.encode16(case: :lower)
 
     "score:#{hash}"
   end
 
+  # Race-safe ETS creation (item 11): the whereis check and :ets.new
+  # are not atomic, so two concurrent scorers can both attempt
+  # creation; the loser rescues the ArgumentError. :ets.new can also
+  # return the table id directly, which is fine.
   defp init_cache do
     if :ets.whereis(:scorer_cache) == :undefined do
       try do
         :ets.new(:scorer_cache, [:set, :public, :named_table])
       rescue
         ArgumentError -> :ok
+      catch
+        :error, %ArgumentError{} -> :ok
       end
     end
 
     :ok
   end
 
+  # The cache table is owned by whichever process created it; if
+  # that owner exits, the table can vanish between the whereis check
+  # and the access. All cache access is therefore best-effort: a
+  # disappearing table degrades to a miss / dropped write, never a
+  # crash (item 11 race-safety).
   defp get_from_cache(key) do
     case :ets.whereis(:scorer_cache) do
       :undefined ->
         :miss
 
       _table ->
-        case :ets.lookup(:scorer_cache, key) do
-          [{^key, score}] -> {:ok, score}
-          [] -> :miss
+        try do
+          case :ets.lookup(:scorer_cache, key) do
+            [{^key, score}] -> {:ok, score}
+            [] -> :miss
+          end
+        rescue
+          ArgumentError -> :miss
         end
     end
   end
 
   defp put_in_cache(key, score) do
     case :ets.whereis(:scorer_cache) do
-      :undefined -> :ok
-      _table -> :ets.insert(:scorer_cache, {key, score})
+      :undefined ->
+        :ok
+
+      _table ->
+        try do
+          :ets.insert(:scorer_cache, {key, score})
+        rescue
+          ArgumentError -> :ok
+        end
     end
   end
 end

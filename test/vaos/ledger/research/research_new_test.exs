@@ -41,7 +41,9 @@ defmodule Vaos.Ledger.Research.LiteratureTest do
 
     test "handles http error" do
       http_fn = fn _url, _opts -> {:error, :timeout} end
-      {:error, {:semantic_scholar_failed, :timeout}} = Literature.search_semantic_scholar("query", http_fn)
+
+      {:error, {:semantic_scholar_failed, :timeout}} =
+        Literature.search_semantic_scholar("query", http_fn)
     end
   end
 
@@ -116,9 +118,36 @@ defmodule Vaos.Ledger.Research.LiteratureTest do
   describe "rank_papers/2" do
     test "ranks papers by relevance to context" do
       papers = [
-        %{paper_id: "1", title: "Unrelated Topic", authors: [], year: 2015, abstract: "Something else entirely", url: nil, citation_count: 100, source: :semantic_scholar},
-        %{paper_id: "2", title: "Machine Learning Optimization", authors: [], year: 2023, abstract: "Neural network optimization techniques for deep learning", url: nil, citation_count: 10, source: :semantic_scholar},
-        %{paper_id: "3", title: "Deep Learning Optimization Methods", authors: [], year: 2024, abstract: "Advanced optimization for neural networks and machine learning models", url: nil, citation_count: 5, source: :semantic_scholar}
+        %{
+          paper_id: "1",
+          title: "Unrelated Topic",
+          authors: [],
+          year: 2015,
+          abstract: "Something else entirely",
+          url: nil,
+          citation_count: 100,
+          source: :semantic_scholar
+        },
+        %{
+          paper_id: "2",
+          title: "Machine Learning Optimization",
+          authors: [],
+          year: 2023,
+          abstract: "Neural network optimization techniques for deep learning",
+          url: nil,
+          citation_count: 10,
+          source: :semantic_scholar
+        },
+        %{
+          paper_id: "3",
+          title: "Deep Learning Optimization Methods",
+          authors: [],
+          year: 2024,
+          abstract: "Advanced optimization for neural networks and machine learning models",
+          url: nil,
+          citation_count: 5,
+          source: :semantic_scholar
+        }
       ]
 
       ranked = Literature.rank_papers(papers, "neural network optimization deep learning")
@@ -319,7 +348,7 @@ defmodule Vaos.Ledger.Research.PipelineNewTest do
       GenServer.stop(pid)
     end
 
-    path = Path.join(System.tmp_dir!(), "pipeline_new_test_#{:rand.uniform(999999)}.json")
+    path = Path.join(System.tmp_dir!(), "pipeline_new_test_#{:rand.uniform(999_999)}.json")
     {:ok, _pid} = Ledger.start_link(path: path)
 
     on_exit(fn ->
@@ -392,8 +421,7 @@ defmodule Vaos.Ledger.Research.PipelineNewTest do
       llm_fn = fn prompt ->
         cond do
           String.contains?(prompt, "groundbreaking idea") ->
-            {:ok,
-             "TITLE: Test Idea\n\nIDEA: Investigate pattern X\n\nRATIONALE: Novel approach"}
+            {:ok, "TITLE: Test Idea\n\nIDEA: Investigate pattern X\n\nRATIONALE: Novel approach"}
 
           String.contains?(prompt, "methods") ->
             {:ok, "Use regression analysis on dataset Y"}

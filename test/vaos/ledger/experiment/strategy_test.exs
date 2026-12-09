@@ -5,7 +5,7 @@ defmodule Vaos.Ledger.Experiment.StrategyTest do
 
   describe "load/1" do
     test "returns default strategy when no file exists" do
-      {:ok, strategy} = Strategy.load("/tmp/nonexistent_dir_#{:rand.uniform(999999)}")
+      {:ok, strategy} = Strategy.load("/tmp/nonexistent_dir_#{:rand.uniform(999_999)}")
       assert strategy.name == "default"
       assert is_list(strategy.goals)
       assert is_list(strategy.constraints)
@@ -15,7 +15,7 @@ defmodule Vaos.Ledger.Experiment.StrategyTest do
 
   describe "save/2" do
     test "saves strategy to file" do
-      dir = Path.join(System.tmp_dir!(), "strategy_test_#{:rand.uniform(999999)}")
+      dir = Path.join(System.tmp_dir!(), "strategy_test_#{:rand.uniform(999_999)}")
       File.mkdir_p!(dir)
       {:ok, strategy} = Strategy.load(dir)
       {:ok, path} = Strategy.save(strategy, dir)
@@ -75,7 +75,7 @@ defmodule Vaos.Ledger.Experiment.StrategyTest do
 
   describe "save/load round-trip" do
     test "preserves goals, constraints, and hyperparameters through save/load" do
-      dir = Path.join(System.tmp_dir!(), "strategy_roundtrip_#{:rand.uniform(999999)}")
+      dir = Path.join(System.tmp_dir!(), "strategy_roundtrip_#{:rand.uniform(999_999)}")
       File.mkdir_p!(dir)
       {:ok, strategy} = Strategy.load(dir)
 
@@ -99,10 +99,13 @@ defmodule Vaos.Ledger.Experiment.StrategyTest do
     end
 
     test "evolution history survives round-trip" do
-      dir = Path.join(System.tmp_dir!(), "strategy_evol_#{:rand.uniform(999999)}")
+      dir = Path.join(System.tmp_dir!(), "strategy_evol_#{:rand.uniform(999_999)}")
       File.mkdir_p!(dir)
       {:ok, strategy} = Strategy.load(dir)
-      {:ok, evolved} = Strategy.evolve(strategy, %{score: 0.9, runtime: 3.0, best_score: 0.9, iteration: 1})
+
+      {:ok, evolved} =
+        Strategy.evolve(strategy, %{score: 0.9, runtime: 3.0, best_score: 0.9, iteration: 1})
+
       {:ok, _} = Strategy.save(evolved, dir)
       {:ok, loaded} = Strategy.load(dir)
       assert length(loaded.evolution_history) >= 1

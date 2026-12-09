@@ -11,13 +11,16 @@ defmodule Vaos.Ledger.Epistemic.Controller do
   @doc """
   Decide on the next research action.
   """
-  @spec decide(GenServer.server(), list(option())) :: Vaos.Ledger.Epistemic.Models.ControllerDecision.t()
+  @spec decide(GenServer.server(), list(option())) ::
+          Vaos.Ledger.Epistemic.Models.ControllerDecision.t()
   def decide(ledger, opts \\ []) do
     backlog_limit = Keyword.get(opts, :backlog_limit, 5)
     mode_hint = Keyword.get(opts, :mode_hint, "")
 
     # Get all non-archived claims
-    all_claims = Ledger.list_claims()
+    # Item 9: every read goes to the ledger instance we were given —
+    # never the default-named server.
+    all_claims = Ledger.list_claims(ledger)
     claims = Enum.reject(all_claims, &(&1.status == :archived))
 
     if Enum.empty?(claims) do
@@ -92,16 +95,16 @@ defmodule Vaos.Ledger.Epistemic.Controller do
     )
   end
 
-  defp apply_history_feedback(_ledger, proposal) do
+  defp apply_history_feedback(ledger, proposal) do
     if proposal.claim_id == "" do
       proposal
     else
       decisions =
-        Ledger.decisions_for_claim(proposal.claim_id)
+        Ledger.decisions_for_claim(proposal.claim_id, ledger)
         |> Enum.filter(&(&1.action_type == proposal.action_type))
 
       executions =
-        Ledger.executions_for_claim(proposal.claim_id)
+        Ledger.executions_for_claim(proposal.claim_id, ledger)
         |> Enum.filter(&(&1.action_type == proposal.action_type))
 
       executed_decision_ids =
@@ -124,9 +127,10 @@ defmodule Vaos.Ledger.Epistemic.Controller do
 
   defp apply_pending_or_running(proposal, pending, running) do
     if not Enum.empty?(pending) or not Enum.empty?(running) do
-      %{proposal |
-        expected_information_gain: Models.clamp(proposal.expected_information_gain * 0.75),
-        reason: proposal.reason <> " A similar action is already queued or in flight."
+      %{
+        proposal
+        | expected_information_gain: Models.clamp(proposal.expected_information_gain * 0.75),
+          reason: proposal.reason <> " A similar action is already queued or in flight."
       }
     else
       proposal
@@ -172,11 +176,12 @@ defmodule Vaos.Ledger.Epistemic.Controller do
         ""
       end
 
-    %{proposal |
-      expected_information_gain: Models.clamp(proposal.expected_information_gain * penalty),
-      reason:
-        proposal.reason <>
-          " This action has failed #{length(failed)} time(s) already, so controller is " <>
+    %{
+      proposal
+      | expected_information_gain: Models.clamp(proposal.expected_information_gain * penalty),
+        reason:
+          proposal.reason <>
+            " This action has failed #{length(failed)} time(s) already, so controller is " <>
             "discounting repeat attempts." <> reason_suffix
     }
   end
@@ -200,9 +205,10 @@ defmodule Vaos.Ledger.Epistemic.Controller do
       end
 
     if one_shot_action?(proposal.action_type) do
-      %{proposal |
-        expected_information_gain: Models.clamp(proposal.expected_information_gain * 0.35),
-        reason: proposal.reason <> " This is a one-shot stage and has already succeeded once."
+      %{
+        proposal
+        | expected_information_gain: Models.clamp(proposal.expected_information_gain * 0.35),
+          reason: proposal.reason <> " This is a one-shot stage and has already succeeded once."
       }
     else
       quality_pressure = Models.clamp(1.0 - avg_success_artifact_quality)
@@ -219,10 +225,7 @@ defmodule Vaos.Ledger.Epistemic.Controller do
           " The controller is slightly discounting a repeated successful action."
         end
 
-      %{proposal |
-        expected_information_gain: new_gain,
-        reason: proposal.reason <> reason_suffix
-      }
+      %{proposal | expected_information_gain: new_gain, reason: proposal.reason <> reason_suffix}
     end
   end
 

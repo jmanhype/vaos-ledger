@@ -76,6 +76,7 @@ defmodule Vaos.Ledger.ML.Runner do
       max_steps: Keyword.get(opts, :max_steps, 1000),
       checkpoint_interval: Keyword.get(opts, :checkpoint_interval, 100)
     }
+
     {:ok, state}
   end
 
@@ -103,6 +104,7 @@ defmodule Vaos.Ledger.ML.Runner do
       metrics_history_length: length(state.metrics_history),
       elapsed_seconds: elapsed_seconds(state)
     }
+
     {:reply, {:ok, status}, state}
   end
 
@@ -115,15 +117,17 @@ defmodule Vaos.Ledger.ML.Runner do
   end
 
   def handle_call({:resume, checkpoint}, _from, state) do
-    state = %{state |
-      current_step: Map.get(checkpoint, :current_step, 0),
-      metrics_history: Map.get(checkpoint, :metrics_history, []),
-      best_metrics: Map.get(checkpoint, :best_metrics),
-      config: Map.get(checkpoint, :config, state.config),
-      status: :running,
-      start_time: System.monotonic_time(:millisecond),
-      checkpoint: checkpoint
+    state = %{
+      state
+      | current_step: Map.get(checkpoint, :current_step, 0),
+        metrics_history: Map.get(checkpoint, :metrics_history, []),
+        best_metrics: Map.get(checkpoint, :best_metrics),
+        config: Map.get(checkpoint, :config, state.config),
+        status: :running,
+        start_time: System.monotonic_time(:millisecond),
+        checkpoint: checkpoint
     }
+
     notify_referee(state, {:trial_started, %{version_id: state.trial_id}})
     Process.send_after(self(), :check_time_budget, 1_000)
     send(self(), :run_next_step)
@@ -173,18 +177,22 @@ defmodule Vaos.Ledger.ML.Runner do
               state.checkpoint
             end
 
-          state = %{state |
-            current_step: step,
-            metrics_history: history,
-            best_metrics: best,
-            checkpoint: checkpoint
+          state = %{
+            state
+            | current_step: step,
+              metrics_history: history,
+              best_metrics: best,
+              checkpoint: checkpoint
           }
 
           send(self(), :run_next_step)
           {:noreply, state}
 
         {:error, reason} ->
-          Logger.error("Runner trial #{state.trial_id} step #{state.current_step} error: #{inspect(reason)}")
+          Logger.error(
+            "Runner trial #{state.trial_id} step #{state.current_step} error: #{inspect(reason)}"
+          )
+
           state = finish(state, {:crashed, reason})
           {:noreply, state}
 
@@ -198,6 +206,7 @@ defmodule Vaos.Ledger.ML.Runner do
 
   def handle_info(:check_time_budget, %{status: :running} = state) do
     elapsed = elapsed_seconds(state)
+
     if elapsed >= state.max_seconds do
       Logger.info("Runner trial #{state.trial_id} time budget exceeded")
       state = finish(state, :time_exceeded)
@@ -239,39 +248,53 @@ defmodule Vaos.Ledger.ML.Runner do
 
     case reason do
       {:crashed, error_detail} ->
-        notify_referee(state, {:trial_crashed, %{
-          version_id: state.trial_id,
-          error: error_detail,
-          step: state.current_step
-        }})
+        notify_referee(
+          state,
+          {:trial_crashed,
+           %{
+             version_id: state.trial_id,
+             error: error_detail,
+             step: state.current_step
+           }}
+        )
+
       _ ->
-        notify_referee(state, {:trial_completed, %{
-          version_id: state.trial_id,
-          status: status,
-          step: state.current_step,
-          best_metrics: state.best_metrics
-        }})
+        notify_referee(
+          state,
+          {:trial_completed,
+           %{
+             version_id: state.trial_id,
+             status: status,
+             step: state.current_step,
+             best_metrics: state.best_metrics
+           }}
+        )
     end
 
     %{state | status: status, checkpoint: checkpoint}
   end
 
   defp elapsed_seconds(%{start_time: nil}), do: 0.0
+
   defp elapsed_seconds(%{start_time: start}) do
     (System.monotonic_time(:millisecond) - start) / 1000.0
   end
 
   defp notify_referee(%{referee_pid: nil}, _msg), do: :ok
+
   defp notify_referee(%{referee_pid: pid}, msg) when is_pid(pid) do
     if Process.alive?(pid), do: send(pid, msg)
     :ok
   end
+
   defp notify_referee(_, _), do: :ok
 
   defp update_best_metrics(nil, metrics), do: metrics
+
   defp update_best_metrics(best, metrics) do
     best_loss = Map.get(best, :loss, Map.get(best, "loss"))
     new_loss = Map.get(metrics, :loss, Map.get(metrics, "loss"))
+
     cond do
       is_nil(new_loss) -> best
       is_nil(best_loss) -> metrics
