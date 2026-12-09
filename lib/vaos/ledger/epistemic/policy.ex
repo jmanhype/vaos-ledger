@@ -20,6 +20,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
   @spec rank_actions(GenServer.server(), list(option())) ::
           list(Vaos.Ledger.Epistemic.Models.ActionProposal.t())
   def rank_actions(ledger, opts \\ []) do
+    ensure_not_called_from_ledger!(ledger)
     limit = Keyword.get(opts, :limit, 10)
 
     claims = GenServer.call(ledger, :list_claims, 5_000)
@@ -37,6 +38,27 @@ defmodule Vaos.Ledger.Epistemic.Policy do
     proposals
     |> Enum.sort_by(& &1.expected_information_gain, :desc)
     |> Enum.take(limit)
+  end
+
+  # Item 9: enforce the no-call-from-inside-the-Ledger rule. If the
+  # caller IS the ledger process, the GenServer.call below would wait
+  # on itself forever; fail fast with a clear error instead.
+  defp ensure_not_called_from_ledger!(ledger) do
+    ledger_pid =
+      cond do
+        is_pid(ledger) -> ledger
+        is_atom(ledger) -> Process.whereis(ledger)
+        is_tuple(ledger) -> nil
+        true -> nil
+      end
+
+    if ledger_pid != nil and ledger_pid == self() do
+      raise ArgumentError,
+            "Policy.rank_actions/2 must not be called from inside the Ledger process " <>
+              "(it would deadlock waiting on its own GenServer.call); call it from an external process"
+    end
+
+    :ok
   end
 
   defp build_proposals_for_claim(claim, metrics, _ledger) do
