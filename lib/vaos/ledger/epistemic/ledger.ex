@@ -605,6 +605,11 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         do: Keyword.put(base_attrs, :id, attrs[:id]),
         else: base_attrs
 
+    base_attrs =
+      if Keyword.has_key?(attrs, :status),
+        do: Keyword.put(base_attrs, :status, attrs[:status]),
+        else: base_attrs
+
     claim = Models.Claim.new(base_attrs)
 
     new_state = put_in(state.claims[claim.id], claim) |> persist([claim.id])
@@ -718,6 +723,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
             description: Keyword.fetch!(attrs, :description),
             target_kind: Keyword.get(attrs, :target_kind, "claim"),
             target_id: Keyword.get(attrs, :target_id, ""),
+            attack_kind: Keyword.get(attrs, :attack_kind),
             severity: Keyword.get(attrs, :severity, 0.5),
             status: Keyword.get(attrs, :status, :open),
             resolution: Keyword.get(attrs, :resolution, ""),
@@ -2343,6 +2349,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       description: raw["description"],
       target_kind: raw["target_kind"],
       target_id: raw["target_id"],
+      attack_kind: raw["attack_kind"],
       severity: raw["severity"],
       status: enum_atom(raw["status"], @attack_status_atoms, :open),
       created_at: raw["created_at"],
