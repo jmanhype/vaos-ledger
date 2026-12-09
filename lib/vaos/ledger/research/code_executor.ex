@@ -58,13 +58,12 @@ defmodule Vaos.Ledger.Research.CodeExecutor do
 
     before_snapshot = snapshot_files(work_dir)
 
-    task =
-      Task.async(fn ->
-        code_fn.(code, code_opts)
-      end)
-
-    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {:ok, result}} ->
+    # Item #20: run code_fn in an UNLINKED monitored process. Previously a
+    # linked Task.async propagated raises/exits into the caller, taking the
+    # caller (e.g. the pipeline) down with the executed code. Now a crash is
+    # reported as {:error, {:code_fn_exit, reason}} and the caller survives.
+    case run_isolated(code_fn, code, code_opts, timeout_ms) do
+      {:ok, {:ok, result}} when is_map(result) ->
         generated = collect_generated_files(work_dir, before_snapshot)
 
         {:ok,
@@ -78,7 +77,36 @@ defmodule Vaos.Ledger.Research.CodeExecutor do
       {:ok, {:error, reason}} ->
         {:error, reason}
 
-      nil ->
+      {:ok, other} ->
+        {:error, {:invalid_code_fn_result, other}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Spawns code_fn unlinked with a monitor; catches raises/exits (via the
+  # DOWN message) and enforces the deadline by killing the process.
+  defp run_isolated(code_fn, code, code_opts, timeout_ms) do
+    parent = self()
+    ref = make_ref()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        send(parent, {ref, code_fn.(code, code_opts)})
+      end)
+
+    receive do
+      {^ref, result} ->
+        Process.demonitor(monitor, [:flush])
+        {:ok, result}
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        {:error, {:code_fn_exit, reason}}
+    after
+      timeout_ms ->
+        Process.exit(pid, :kill)
+        Process.demonitor(monitor, [:flush])
         {:error, {:timeout, timeout_ms}}
     end
   end
