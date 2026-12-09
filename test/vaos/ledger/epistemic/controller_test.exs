@@ -90,7 +90,13 @@ defmodule Vaos.Ledger.Epistemic.ControllerDepthTest do
     {:ok, _} = Ledger.start_link(path: path)
 
     on_exit(fn ->
-      if pid = GenServer.whereis(Ledger), do: GenServer.stop(pid)
+      # Guarded like ledger_test.exs: the server may already be gone.
+      try do
+        if pid = GenServer.whereis(Ledger), do: GenServer.stop(pid)
+      catch
+        :exit, _ -> :ok
+      end
+
       File.rm(path)
     end)
 
