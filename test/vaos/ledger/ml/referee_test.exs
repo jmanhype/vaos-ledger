@@ -9,6 +9,7 @@ defmodule Vaos.Ledger.ML.RefereeTest do
     end
 
     {:ok, _pid} = Referee.start_link(step_budget: 100)
+
     on_exit(fn ->
       try do
         if pid = GenServer.whereis(Referee), do: GenServer.stop(pid)
@@ -16,6 +17,7 @@ defmodule Vaos.Ledger.ML.RefereeTest do
         :exit, _ -> :ok
       end
     end)
+
     :ok
   end
 
@@ -117,9 +119,12 @@ defmodule Vaos.Ledger.ML.RefereeTest do
       # step_budget = 100, checkpoint = 50
       # Send 50 steps to each so kill_worst fires
       for step <- 1..50 do
-        send(Referee, {:step, %{version_id: "v1", step: step, loss: 0.1}})   # best_score ~0.9
-        send(Referee, {:step, %{version_id: "v2", step: step, loss: 0.9}})   # best_score ~0.1
+        # best_score ~0.9
+        send(Referee, {:step, %{version_id: "v1", step: step, loss: 0.1}})
+        # best_score ~0.1
+        send(Referee, {:step, %{version_id: "v2", step: step, loss: 0.9}})
       end
+
       Process.sleep(100)
 
       {:ok, status} = Referee.get_status()
@@ -192,11 +197,13 @@ defmodule Vaos.Ledger.ML.RefereeTest do
     test "kills trial after patience exhausted" do
       # Restart with tight early stop settings
       GenServer.stop(Referee)
-      {:ok, _} = Referee.start_link(
-        step_budget: 100,
-        early_stop_patience: 5,
-        early_stop_threshold: 0.01
-      )
+
+      {:ok, _} =
+        Referee.start_link(
+          step_budget: 100,
+          early_stop_patience: 5,
+          early_stop_threshold: 0.01
+        )
 
       send(Referee, {:trial_started, %{version_id: "v1"}})
       :timer.sleep(10)
@@ -205,6 +212,7 @@ defmodule Vaos.Ledger.ML.RefereeTest do
       for step <- 1..10 do
         send(Referee, {:step, %{version_id: "v1", step: step, loss: 0.5}})
       end
+
       Process.sleep(100)
 
       {:ok, status} = Referee.get_status()
@@ -214,11 +222,13 @@ defmodule Vaos.Ledger.ML.RefereeTest do
 
     test "does not early-stop when still improving" do
       GenServer.stop(Referee)
-      {:ok, _} = Referee.start_link(
-        step_budget: 100,
-        early_stop_patience: 5,
-        early_stop_threshold: 0.001
-      )
+
+      {:ok, _} =
+        Referee.start_link(
+          step_budget: 100,
+          early_stop_patience: 5,
+          early_stop_threshold: 0.001
+        )
 
       send(Referee, {:trial_started, %{version_id: "v1"}})
       :timer.sleep(10)
@@ -228,6 +238,7 @@ defmodule Vaos.Ledger.ML.RefereeTest do
         loss = 1.0 - step * 0.05
         send(Referee, {:step, %{version_id: "v1", step: step, loss: loss}})
       end
+
       :timer.sleep(50)
 
       {:ok, status} = Referee.get_status()
@@ -238,9 +249,10 @@ defmodule Vaos.Ledger.ML.RefereeTest do
   describe "crash learner integration" do
     test "forwards crashes to crash learner" do
       # Start a CrashLearner
-      {:ok, cl_pid} = Vaos.Ledger.ML.CrashLearner.start_link(
-        name: :"cl_referee_test_#{System.unique_integer([:positive])}"
-      )
+      {:ok, cl_pid} =
+        Vaos.Ledger.ML.CrashLearner.start_link(
+          name: :"cl_referee_test_#{System.unique_integer([:positive])}"
+        )
 
       # Restart referee with crash learner
       GenServer.stop(Referee)

@@ -12,8 +12,15 @@ defmodule Vaos.Ledger.ML.Referee do
   use GenServer
   require Logger
 
-  defstruct [:step_budget, :trials, :killed, :crash_learner_pid,
-             :early_stop_patience, :early_stop_threshold, :checkpoint_store]
+  defstruct [
+    :step_budget,
+    :trials,
+    :killed,
+    :crash_learner_pid,
+    :early_stop_patience,
+    :early_stop_threshold,
+    :checkpoint_store
+  ]
 
   # Client API
 
@@ -62,15 +69,16 @@ defmodule Vaos.Ledger.ML.Referee do
     early_stop_patience = Keyword.get(opts, :early_stop_patience, 10)
     early_stop_threshold = Keyword.get(opts, :early_stop_threshold, 0.001)
 
-    {:ok, %__MODULE__{
-      step_budget: step_budget,
-      trials: %{},
-      killed: MapSet.new(),
-      crash_learner_pid: crash_learner_pid,
-      early_stop_patience: early_stop_patience,
-      early_stop_threshold: early_stop_threshold,
-      checkpoint_store: %{}
-    }}
+    {:ok,
+     %__MODULE__{
+       step_budget: step_budget,
+       trials: %{},
+       killed: MapSet.new(),
+       crash_learner_pid: crash_learner_pid,
+       early_stop_patience: early_stop_patience,
+       early_stop_threshold: early_stop_threshold,
+       checkpoint_store: %{}
+     }}
   end
 
   @impl true
@@ -80,6 +88,7 @@ defmodule Vaos.Ledger.ML.Referee do
       trial_count: map_size(state.trials),
       killed_count: MapSet.size(state.killed)
     }
+
     {:reply, {:ok, status}, state}
   end
 
@@ -96,6 +105,7 @@ defmodule Vaos.Ledger.ML.Referee do
           killed: MapSet.member?(state.killed, vid)
         }
       end)
+
     {:reply, {:ok, stats}, state}
   end
 
@@ -114,6 +124,7 @@ defmodule Vaos.Ledger.ML.Referee do
         }
       end)
       |> Enum.sort_by(fn t -> t.best_score end, :desc)
+
     {:reply, {:ok, leaderboard}, state}
   end
 
@@ -131,6 +142,7 @@ defmodule Vaos.Ledger.ML.Referee do
           config: Map.get(trial, :config, %{}),
           migrated_to: new_runner_pid
         }
+
         updated_trial = Map.put(trial, :status, :migrated)
         new_state = %{state | trials: Map.put(state.trials, version_id, updated_trial)}
         {:reply, {:ok, migration_data}, new_state}
@@ -147,23 +159,34 @@ defmodule Vaos.Ledger.ML.Referee do
   @impl true
   def handle_info({:trial_started, %{version_id: vid}}, state) do
     Logger.info("Trial started: #{vid}")
-    new_state = %{state |
-      trials: Map.put(state.trials, vid, %{
-        points: [], best_score: 0.0, status: :running,
-        stale_steps: 0, last_best: 0.0, config: %{}
-      })
+
+    new_state = %{
+      state
+      | trials:
+          Map.put(state.trials, vid, %{
+            points: [],
+            best_score: 0.0,
+            status: :running,
+            stale_steps: 0,
+            last_best: 0.0,
+            config: %{}
+          })
     }
+
     {:noreply, new_state}
   end
 
   @impl true
   def handle_info({:trial_completed, %{version_id: vid}}, state) do
     Logger.info("Trial completed: #{vid}")
-    new_state = %{state |
-      trials: Map.delete(state.trials, vid),
-      killed: MapSet.delete(state.killed, vid),
-      checkpoint_store: Map.delete(state.checkpoint_store, vid)
+
+    new_state = %{
+      state
+      | trials: Map.delete(state.trials, vid),
+        killed: MapSet.delete(state.killed, vid),
+        checkpoint_store: Map.delete(state.checkpoint_store, vid)
     }
+
     {:noreply, new_state}
   end
 
@@ -193,16 +216,23 @@ defmodule Vaos.Ledger.ML.Referee do
 
     if state.crash_learner_pid && Process.alive?(state.crash_learner_pid) do
       step = Map.get(info, :step, 0)
+
       Vaos.Ledger.ML.CrashLearner.report_crash(
-        state.crash_learner_pid, vid, inspect(error), nil, %{step: step}
+        state.crash_learner_pid,
+        vid,
+        inspect(error),
+        nil,
+        %{step: step}
       )
     end
 
-    new_state = %{state |
-      trials: Map.delete(state.trials, vid),
-      killed: MapSet.delete(state.killed, vid),
-      checkpoint_store: Map.delete(state.checkpoint_store, vid)
+    new_state = %{
+      state
+      | trials: Map.delete(state.trials, vid),
+        killed: MapSet.delete(state.killed, vid),
+        checkpoint_store: Map.delete(state.checkpoint_store, vid)
     }
+
     {:noreply, new_state}
   end
 
@@ -215,16 +245,23 @@ defmodule Vaos.Ledger.ML.Referee do
   # Trial management
 
   defp update_trial(state, vid, step, loss) do
-    trial = Map.get(state.trials, vid, %{
-      points: [], best_score: -1.0, status: :running,
-      stale_steps: 0, last_best: -1.0, config: %{}
-    })
+    trial =
+      Map.get(state.trials, vid, %{
+        points: [],
+        best_score: -1.0,
+        status: :running,
+        stale_steps: 0,
+        last_best: -1.0,
+        config: %{}
+      })
+
     points = [{step, loss} | Enum.take(trial.points, 99)]
     checkpoint = div(state.step_budget, 2)
     new_score = 1.0 - loss
     best_score = max(trial.best_score, new_score)
 
     last_best = Map.get(trial, :last_best, -1.0)
+
     stale_steps =
       if best_score > last_best + state.early_stop_threshold do
         0
@@ -249,15 +286,24 @@ defmodule Vaos.Ledger.ML.Referee do
         state.checkpoint_store
       end
 
-    %{state | trials: Map.put(state.trials, vid, updated_trial), checkpoint_store: checkpoint_store}
+    %{
+      state
+      | trials: Map.put(state.trials, vid, updated_trial),
+        checkpoint_store: checkpoint_store
+    }
   end
 
   defp check_early_stop(state, vid) do
     case Map.get(state.trials, vid) do
-      nil -> state
+      nil ->
+        state
+
       trial ->
         if trial.stale_steps >= state.early_stop_patience do
-          Logger.info("Early stopping trial #{vid}: no improvement for #{trial.stale_steps} steps")
+          Logger.info(
+            "Early stopping trial #{vid}: no improvement for #{trial.stale_steps} steps"
+          )
+
           kill_trial(state, vid)
         else
           state
@@ -286,7 +332,9 @@ defmodule Vaos.Ledger.ML.Referee do
     if length(at_checkpoint) >= 2 do
       sorted =
         at_checkpoint
-        |> Enum.map(fn {vid, trial} -> {vid, checkpoint_score(trial, checkpoint, state.checkpoint_store, vid)} end)
+        |> Enum.map(fn {vid, trial} ->
+          {vid, checkpoint_score(trial, checkpoint, state.checkpoint_store, vid)}
+        end)
         |> Enum.sort_by(fn {_vid, score} -> score end, :asc)
 
       case sorted do
@@ -297,7 +345,9 @@ defmodule Vaos.Ledger.ML.Referee do
           else
             state
           end
-        _ -> state
+
+        _ ->
+          state
       end
     else
       state
@@ -320,7 +370,9 @@ defmodule Vaos.Ledger.ML.Referee do
               [{_step, loss} | _] -> 1.0 - loss
               _ -> trial.best_score
             end
-          {_step, loss} -> 1.0 - loss
+
+          {_step, loss} ->
+            1.0 - loss
         end
     end
   end

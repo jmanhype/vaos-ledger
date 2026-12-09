@@ -54,6 +54,7 @@ defmodule Vaos.Ledger.ML.CrashLearnerTest do
       for i <- 1..3 do
         CrashLearner.report_crash(pid, "trial_#{i}", "KeyError: key :foo not found in %{bar: 1}")
       end
+
       :timer.sleep(30)
 
       {:ok, pitfalls} = CrashLearner.get_pitfalls(pid)
@@ -94,6 +95,7 @@ defmodule Vaos.Ledger.ML.CrashLearnerTest do
       for i <- 1..3 do
         CrashLearner.report_crash(pid, "t#{i}", "known_pattern_error")
       end
+
       :timer.sleep(20)
 
       llm_fn = fn error, context ->
@@ -124,10 +126,12 @@ defmodule Vaos.Ledger.ML.CrashLearnerTest do
 
       llm_fn = fn crashes ->
         assert length(crashes) == 2
-        {:ok, [
-          %{pattern: "pattern_a", count: 1, summary: "LLM says: watch out for A"},
-          %{pattern: "pattern_b", count: 1, summary: "LLM says: watch out for B"}
-        ]}
+
+        {:ok,
+         [
+           %{pattern: "pattern_a", count: 1, summary: "LLM says: watch out for A"},
+           %{pattern: "pattern_b", count: 1, summary: "LLM says: watch out for B"}
+         ]}
       end
 
       {:ok, pitfalls} = CrashLearner.distill_pitfalls(pid, llm_fn)

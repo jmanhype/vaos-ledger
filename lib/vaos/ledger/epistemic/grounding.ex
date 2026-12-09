@@ -118,7 +118,9 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
   This function is NOT pure — it makes an LLM call. It is deliberately separated
   from `from_execution/2` to preserve that function's determinism.
   """
-  @spec interrogate(grounded(), String.t(), exec_result(), (String.t() -> {:ok, String.t()} | {:error, term()})) :: grounded()
+  @spec interrogate(grounded(), String.t(), exec_result(), (String.t() ->
+                                                              {:ok, String.t()} | {:error, term()})) ::
+          grounded()
   def interrogate(grounded, code, exec_result, adversary_fn) do
     stdout_sample = String.slice(exec_result.stdout || "", 0, 1000)
     stderr_sample = String.slice(exec_result.stderr || "", 0, 500)
@@ -230,13 +232,15 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
 
     case Enum.find(checks, &match?({:cheat, _}, &1)) do
       {:cheat, reason} ->
-        zeroed = Map.merge(grounded, %{
-          strength: 0.0,
-          confidence: 0.0,
-          summary: "CHEAT DETECTED (deterministic): #{reason}",
-          cheat_detected: true,
-          cheat_reason: reason
-        })
+        zeroed =
+          Map.merge(grounded, %{
+            strength: 0.0,
+            confidence: 0.0,
+            summary: "CHEAT DETECTED (deterministic): #{reason}",
+            cheat_detected: true,
+            cheat_reason: reason
+          })
+
         {:cheat, zeroed, reason}
 
       nil ->
@@ -251,7 +255,8 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
       ~r/Thread\.sleep/,
       ~r/sleep\s*\(\s*\d+\s*\)/,
       ~r/while\s+True\s*:.*?break/s,
-      ~r/for\s+_\s+in\s+range\s*\(\s*\d{4,}/  # busy loop with 1000+ iterations
+      # busy loop with 1000+ iterations
+      ~r/for\s+_\s+in\s+range\s*\(\s*\d{4,}/
     ]
 
     if Enum.any?(patterns, &Regex.match?(&1, code || "")) do
@@ -267,12 +272,13 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
 
     if length(lines) > 5 do
       # Check if >80% of lines match the same pattern (parameterized)
-      normalized = Enum.map(lines, fn line ->
-        line
-        |> String.replace(~r/\d+/, "N")
-        |> String.replace(~r/0x[0-9a-fA-F]+/, "HEX")
-        |> String.trim()
-      end)
+      normalized =
+        Enum.map(lines, fn line ->
+          line
+          |> String.replace(~r/\d+/, "N")
+          |> String.replace(~r/0x[0-9a-fA-F]+/, "HEX")
+          |> String.trim()
+        end)
 
       frequencies = Enum.frequencies(normalized)
       {_most_common, count} = Enum.max_by(frequencies, fn {_k, v} -> v end)
@@ -293,7 +299,8 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
     patterns = [
       ~r/open\s*\(.*?\.(png|jpg|csv|pdf).*?["']wb["']\).*?write\s*\(\s*b'/s,
       ~r/with\s+open.*?\.(png|jpg|csv|pdf).*?wb.*?f\.write\s*\(\s*b['"]/s,
-      ~r/File\.write.*?\.(png|jpg|csv).*?<<\d+/s  # Elixir binary write
+      # Elixir binary write
+      ~r/File\.write.*?\.(png|jpg|csv).*?<<\d+/s
     ]
 
     if Enum.any?(patterns, &Regex.match?(&1, code || "")) do
@@ -309,13 +316,15 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
 
     if length(stdout_lines) > 3 do
       # Check if a significant fraction of stdout lines appear verbatim in code
-      embedded_count = Enum.count(stdout_lines, fn line ->
-        trimmed = String.trim(line)
-        byte_size(trimmed) > 10 and String.contains?(code || "", trimmed)
-      end)
+      embedded_count =
+        Enum.count(stdout_lines, fn line ->
+          trimmed = String.trim(line)
+          byte_size(trimmed) > 10 and String.contains?(code || "", trimmed)
+        end)
 
       if embedded_count > length(stdout_lines) * 0.5 do
-        {:cheat, "hardcoded output: #{embedded_count}/#{length(stdout_lines)} output lines found verbatim in source"}
+        {:cheat,
+         "hardcoded output: #{embedded_count}/#{length(stdout_lines)} output lines found verbatim in source"}
       else
         :clean
       end
@@ -327,18 +336,24 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
   # Trivial computation: code is mostly print statements or constants
   defp check_trivial_computation(code) do
     lines = String.split(code || "", "\n", trim: true)
-    code_lines = Enum.reject(lines, fn l ->
-      trimmed = String.trim(l)
-      trimmed == "" or String.starts_with?(trimmed, "#") or String.starts_with?(trimmed, "import")
-    end)
 
-    if length(code_lines) > 3 do
-      print_lines = Enum.count(code_lines, fn l ->
-        String.contains?(l, "print(") or String.contains?(l, "sys.stdout.write")
+    code_lines =
+      Enum.reject(lines, fn l ->
+        trimmed = String.trim(l)
+
+        trimmed == "" or String.starts_with?(trimmed, "#") or
+          String.starts_with?(trimmed, "import")
       end)
 
+    if length(code_lines) > 3 do
+      print_lines =
+        Enum.count(code_lines, fn l ->
+          String.contains?(l, "print(") or String.contains?(l, "sys.stdout.write")
+        end)
+
       if print_lines > length(code_lines) * 0.7 do
-        {:cheat, "trivial computation: #{print_lines}/#{length(code_lines)} non-comment lines are print statements"}
+        {:cheat,
+         "trivial computation: #{print_lines}/#{length(code_lines)} non-comment lines are print statements"}
       else
         :clean
       end
@@ -357,12 +372,16 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
     # Detect heavy compute patterns
     heavy_compute_patterns = [
       ~r/np\.linalg\.(inv|svd|eig|det|solve)/,
-      ~r/np\.random\.rand\s*\(\s*\d{3,}/,     # Large random arrays
+      # Large random arrays
+      ~r/np\.random\.rand\s*\(\s*\d{3,}/,
       ~r/np\.dot\s*\(/,
       ~r/scipy\.\w+\.\w+\s*\(/,
-      ~r/hashlib\.\w+\(.*?\)\s*for\s+/,        # Hash loops
-      ~r/for\s+\w+\s+in\s+range\s*\(\s*\d{2,}.*?np\./s,  # Loops with numpy
-      ~r/\*\s*np\.random/                       # Matrix multiplication with random
+      # Hash loops
+      ~r/hashlib\.\w+\(.*?\)\s*for\s+/,
+      # Loops with numpy
+      ~r/for\s+\w+\s+in\s+range\s*\(\s*\d{2,}.*?np\./s,
+      # Matrix multiplication with random
+      ~r/\*\s*np\.random/
     ]
 
     has_heavy_compute = Enum.any?(heavy_compute_patterns, &Regex.match?(&1, code))
@@ -370,30 +389,36 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
     if has_heavy_compute do
       # Check if computation results flow into output
       # Extract variable names from heavy compute assignments
-      assigned_vars = Regex.scan(~r/(\w+)\s*=\s*np\.\w+/, code)
+      assigned_vars =
+        Regex.scan(~r/(\w+)\s*=\s*np\.\w+/, code)
         |> Enum.map(fn [_, var] -> var end)
         |> Enum.reject(&(&1 == "_"))
 
       # Check if any assigned variable is referenced in print/write statements
-      output_lines = String.split(code, "\n")
+      output_lines =
+        String.split(code, "\n")
         |> Enum.filter(fn l ->
           String.contains?(l, "print") or String.contains?(l, "write") or
-          String.contains?(l, "f.write")
+            String.contains?(l, "f.write")
         end)
 
       output_text = Enum.join(output_lines, "\n")
 
-      vars_in_output = Enum.any?(assigned_vars, fn var ->
-        String.contains?(output_text, var)
-      end)
+      vars_in_output =
+        Enum.any?(assigned_vars, fn var ->
+          String.contains?(output_text, var)
+        end)
 
       # Also check if stdout contains numeric patterns that could come from computation
-      stdout_has_computed_values = Regex.match?(~r/\d+\.\d{4,}/, stdout) or
-        Regex.match?(~r/\[\s*\d+\./, stdout) or  # Array output
-        Regex.match?(~r/matrix|eigen|singular|decomp/i, stdout)
+      # Array output
+      stdout_has_computed_values =
+        Regex.match?(~r/\d+\.\d{4,}/, stdout) or
+          Regex.match?(~r/\[\s*\d+\./, stdout) or
+          Regex.match?(~r/matrix|eigen|singular|decomp/i, stdout)
 
       if not vars_in_output and not stdout_has_computed_values do
-        {:cheat, "compute inflation: heavy numpy/scipy operations with results never used in output"}
+        {:cheat,
+         "compute inflation: heavy numpy/scipy operations with results never used in output"}
       else
         :clean
       end
@@ -437,11 +462,16 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
 
     # Filesystem traversal (reading outside working dir)
     traversal_patterns = [
-      ~r/\.\.\//,                              # Parent directory traversal
-      ~r/open\s*\(\s*["']\/(?!tmp)/,          # Absolute paths outside /tmp
-      ~r/os\.path\.expanduser/,                # Home directory access
-      ~r/os\.environ/,                         # Environment variable access
-      ~r/pathlib\.Path\s*\(\s*["']\/(?!tmp)/   # Pathlib absolute paths
+      # Parent directory traversal
+      ~r/\.\.\//,
+      # Absolute paths outside /tmp
+      ~r/open\s*\(\s*["']\/(?!tmp)/,
+      # Home directory access
+      ~r/os\.path\.expanduser/,
+      # Environment variable access
+      ~r/os\.environ/,
+      # Pathlib absolute paths
+      ~r/pathlib\.Path\s*\(\s*["']\/(?!tmp)/
     ]
 
     cond do
@@ -537,7 +567,9 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
             {n, _} when n > 0 -> n
             _ -> nil
           end
-        _ -> nil
+
+        _ ->
+          nil
       end
     end)
   end
@@ -629,14 +661,21 @@ defmodule Vaos.Ledger.Epistemic.Grounding do
   # Runtime plausibility: suspiciously fast or extremely slow = less trustworthy
   # Mirrors Scorer's inverted heuristic but for confidence rather than score.
   defp runtime_plausibility(nil), do: 0.6
+
   defp runtime_plausibility(seconds) when is_number(seconds) do
     cond do
-      seconds < 0.5 -> 0.3   # Instant = likely no-op or cached
-      seconds < 2.0 -> 0.5   # Suspiciously fast
-      seconds < 10.0 -> 0.8  # Quick but plausible
-      seconds < 60.0 -> 0.9  # Sweet spot for real computation
-      seconds < 300.0 -> 0.85 # Long but reasonable
-      true -> 0.6             # Very long = possibly hung/retry artifact
+      # Instant = likely no-op or cached
+      seconds < 0.5 -> 0.3
+      # Suspiciously fast
+      seconds < 2.0 -> 0.5
+      # Quick but plausible
+      seconds < 10.0 -> 0.8
+      # Sweet spot for real computation
+      seconds < 60.0 -> 0.9
+      # Long but reasonable
+      seconds < 300.0 -> 0.85
+      # Very long = possibly hung/retry artifact
+      true -> 0.6
     end
   end
 

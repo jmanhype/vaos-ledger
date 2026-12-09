@@ -8,16 +8,19 @@ defmodule Vaos.Ledger.Epistemic.PolicyTest do
       GenServer.stop(pid)
     end
 
-    path = Path.join(System.tmp_dir!(), "policy_test_#{:rand.uniform(999999)}.json")
+    path = Path.join(System.tmp_dir!(), "policy_test_#{:rand.uniform(999_999)}.json")
     {:ok, _pid} = Ledger.start_link(path: path)
+
     on_exit(fn ->
       try do
         if pid = GenServer.whereis(Ledger), do: GenServer.stop(pid)
       catch
         :exit, _ -> :ok
       end
+
       File.rm(path)
     end)
+
     %{path: path}
   end
 
@@ -29,9 +32,13 @@ defmodule Vaos.Ledger.Epistemic.PolicyTest do
 
     test "returns proposals for active claims" do
       claim = Ledger.add_claim(title: "T", statement: "S", novelty: 0.8, falsifiability: 0.7)
+
       Ledger.add_evidence(
-        claim_id: claim.id, summary: "E",
-        direction: :support, strength: 0.7, confidence: 0.6
+        claim_id: claim.id,
+        summary: "E",
+        direction: :support,
+        strength: 0.7,
+        confidence: 0.6
       )
 
       proposals = Policy.rank_actions(Ledger)
@@ -59,10 +66,15 @@ defmodule Vaos.Ledger.Epistemic.PolicyTest do
 
     test "respects limit option" do
       claim = Ledger.add_claim(title: "T", statement: "S", novelty: 0.9, falsifiability: 0.9)
+
       Ledger.add_evidence(
-        claim_id: claim.id, summary: "E",
-        direction: :support, strength: 0.8, confidence: 0.7
+        claim_id: claim.id,
+        summary: "E",
+        direction: :support,
+        strength: 0.8,
+        confidence: 0.7
       )
+
       Ledger.add_assumption(claim_id: claim.id, text: "A", risk: 0.9)
       Ledger.add_attack(claim_id: claim.id, description: "Att", severity: 0.8)
 
@@ -72,10 +84,15 @@ defmodule Vaos.Ledger.Epistemic.PolicyTest do
 
     test "proposals are sorted by expected_information_gain descending" do
       claim = Ledger.add_claim(title: "T", statement: "S", novelty: 0.9, falsifiability: 0.9)
+
       Ledger.add_evidence(
-        claim_id: claim.id, summary: "E",
-        direction: :support, strength: 0.7, confidence: 0.6
+        claim_id: claim.id,
+        summary: "E",
+        direction: :support,
+        strength: 0.7,
+        confidence: 0.6
       )
+
       Ledger.add_assumption(claim_id: claim.id, text: "A", risk: 0.9)
 
       proposals = Policy.rank_actions(Ledger)
