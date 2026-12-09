@@ -56,6 +56,8 @@ defmodule Vaos.Ledger.Research.CodeExecutor do
       |> Keyword.take([:work_dir, :step_id, :env])
       |> Keyword.put_new(:timeout_ms, timeout_ms)
 
+    before_snapshot = snapshot_files(work_dir)
+
     task =
       Task.async(fn ->
         code_fn.(code, code_opts)
@@ -63,7 +65,7 @@ defmodule Vaos.Ledger.Research.CodeExecutor do
 
     case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
       {:ok, {:ok, result}} ->
-        generated = collect_generated_files(work_dir)
+        generated = collect_generated_files(work_dir, before_snapshot)
 
         {:ok,
          %{
@@ -100,9 +102,7 @@ defmodule Vaos.Ledger.Research.CodeExecutor do
         fix_fn = Keyword.get(opts, :fix_fn)
         error_text = format_error(reason)
 
-        Logger.warning(
-          "Execution failed for #{step_id} attempt #{attempt}: #{error_text}"
-        )
+        Logger.warning("Execution failed for #{step_id} attempt #{attempt}: #{error_text}")
 
         case maybe_fix_code(fix_fn, code, error_text) do
           {:ok, new_code} ->
@@ -127,11 +127,39 @@ defmodule Vaos.Ledger.Research.CodeExecutor do
   defp format_error(reason) when is_binary(reason), do: reason
   defp format_error(reason), do: inspect(reason)
 
-  defp collect_generated_files(nil), do: []
+  @artifact_extensions ["png", "jpg", "jpeg", "pdf", "svg", "csv", "json"]
 
-  defp collect_generated_files(work_dir) do
-    ["png", "jpg", "jpeg", "pdf", "svg", "csv", "json"]
+  # Snapshot of artifact files present before execution: path -> content hash.
+  # Used to report only files the run actually created or changed (item #12);
+  # previously every pre-existing artifact in work_dir counted as generated.
+  defp snapshot_files(nil), do: %{}
+
+  defp snapshot_files(work_dir) do
+    Map.new(artifact_files(work_dir), fn path -> {path, file_hash(path)} end)
+  end
+
+  defp collect_generated_files(nil, _before_snapshot), do: []
+
+  defp collect_generated_files(work_dir, before_snapshot) do
+    Enum.filter(artifact_files(work_dir), fn path ->
+      case Map.fetch(before_snapshot, path) do
+        :error -> true
+        {:ok, hash} -> file_hash(path) != hash
+      end
+    end)
+  end
+
+  defp artifact_files(work_dir) do
+    @artifact_extensions
     |> Enum.flat_map(fn ext -> Path.wildcard(Path.join(work_dir, "**/*.#{ext}")) end)
     |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp file_hash(path) do
+    case File.read(path) do
+      {:ok, contents} -> :crypto.hash(:sha256, contents)
+      {:error, _} -> nil
+    end
   end
 end
