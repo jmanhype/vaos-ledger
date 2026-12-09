@@ -13,21 +13,22 @@ defmodule Vaos.Ledger.Epistemic.ModelsTest do
       assert claim.status == :proposed
       assert claim.novelty == 0.5
       assert claim.falsifiability == 0.5
-      assert claim.confidence == 0.0
+      assert claim.confidence == 0.5
       assert is_binary(claim.id)
       assert is_binary(claim.created_at)
       assert is_binary(claim.updated_at)
     end
 
     test "creates new claim with custom values" do
-      claim = Models.Claim.new(
-        title: "Test",
-        statement: "Test statement",
-        status: :active,
-        novelty: 0.8,
-        falsifiability: 0.9,
-        confidence: 0.7
-      )
+      claim =
+        Models.Claim.new(
+          title: "Test",
+          statement: "Test statement",
+          status: :active,
+          novelty: 0.8,
+          falsifiability: 0.9,
+          confidence: 0.7
+        )
 
       assert claim.status == :active
       assert claim.novelty == 0.8
@@ -36,13 +37,14 @@ defmodule Vaos.Ledger.Epistemic.ModelsTest do
     end
 
     test "clamps values to [0.0, 1.0]" do
-      claim = Models.Claim.new(
-        title: "Test",
-        statement: "Test",
-        novelty: 1.5,
-        falsifiability: -0.5,
-        confidence: 2.0
-      )
+      claim =
+        Models.Claim.new(
+          title: "Test",
+          statement: "Test",
+          novelty: 1.5,
+          falsifiability: -0.5,
+          confidence: 2.0
+        )
 
       assert claim.novelty == 1.0
       assert claim.falsifiability == 0.0
@@ -52,10 +54,11 @@ defmodule Vaos.Ledger.Epistemic.ModelsTest do
 
   describe "Assumption" do
     test "creates new assumption" do
-      assumption = Models.Assumption.new(
-        claim_id: "claim_1",
-        text: "Test assumption"
-      )
+      assumption =
+        Models.Assumption.new(
+          claim_id: "claim_1",
+          text: "Test assumption"
+        )
 
       assert assumption.claim_id == "claim_1"
       assert assumption.text == "Test assumption"
@@ -67,10 +70,11 @@ defmodule Vaos.Ledger.Epistemic.ModelsTest do
 
   describe "Evidence" do
     test "creates new evidence" do
-      evidence = Models.Evidence.new(
-        claim_id: "claim_1",
-        summary: "Test evidence"
-      )
+      evidence =
+        Models.Evidence.new(
+          claim_id: "claim_1",
+          summary: "Test evidence"
+        )
 
       assert evidence.claim_id == "claim_1"
       assert evidence.summary == "Test evidence"
