@@ -312,7 +312,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   @doc """
   Link a hypothesis to a claim.
   """
-  def link_hypothesis_to_claim(hypothesis_id, claim_id, status \\ :materialized, server \\ __MODULE__) do
+  def link_hypothesis_to_claim(
+        hypothesis_id,
+        claim_id,
+        status \\ :materialized,
+        server \\ __MODULE__
+      ) do
     GenServer.call(server, {:link_hypothesis_to_claim, hypothesis_id, claim_id, status})
   end
 
@@ -355,8 +360,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
   @impl true
   def init(path) do
-    state = load_or_init(path)
-    {:ok, state}
+    case load_or_init(path) do
+      {:ok, state} -> {:ok, state}
+      # A corrupt or foreign ledger file is a hard error (items 6/7):
+      # never silently start empty over the host's only copy of its beliefs.
+      {:error, reason} -> {:stop, reason}
+    end
   end
 
   @impl true
@@ -455,7 +464,8 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         %{
           claim_id: claim.id,
           title: claim.title,
-          mode: Map.get(claim.metadata, "mode", "") |> String.trim() |> maybe_default("ml_research"),
+          mode:
+            Map.get(claim.metadata, "mode", "") |> String.trim() |> maybe_default("ml_research"),
           status: claim.status,
           confidence: safe_round(claim.confidence, 3),
           uncertainty: safe_round(metrics["uncertainty"], 3),
@@ -490,7 +500,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       tags: Keyword.get(attrs, :tags, []),
       metadata: Keyword.get(attrs, :metadata, %{})
     ]
-    base_attrs = if Keyword.has_key?(attrs, :id), do: Keyword.put(base_attrs, :id, attrs[:id]), else: base_attrs
+
+    base_attrs =
+      if Keyword.has_key?(attrs, :id),
+        do: Keyword.put(base_attrs, :id, attrs[:id]),
+        else: base_attrs
+
     claim = Models.Claim.new(base_attrs)
 
     new_state = put_in(state.claims[claim.id], claim) |> persist()
@@ -506,29 +521,27 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     case fetch_claim(state, claim_id) do
       {:ok, _claim} ->
         assumption =
-        Models.Assumption.new(
-          claim_id: claim_id,
-          text: Keyword.fetch!(attrs, :text),
-          rationale: Keyword.get(attrs, :rationale, ""),
-          risk: Keyword.get(attrs, :risk, 0.5),
-          tags: Keyword.get(attrs, :tags, []),
-          metadata: Keyword.get(attrs, :metadata, %{}),
-          id: Keyword.get(attrs, :id)
-        )
+          Models.Assumption.new(
+            claim_id: claim_id,
+            text: Keyword.fetch!(attrs, :text),
+            rationale: Keyword.get(attrs, :rationale, ""),
+            risk: Keyword.get(attrs, :risk, 0.5),
+            tags: Keyword.get(attrs, :tags, []),
+            metadata: Keyword.get(attrs, :metadata, %{}),
+            id: Keyword.get(attrs, :id)
+          )
 
-      new_state =
-        state
-        |> put_in([:assumptions, assumption.id], assumption)
-        |> then(fn s ->
+        new_state =
+          state
+          |> put_in([:assumptions, assumption.id], assumption)
+          |> then(fn s ->
+            c = Map.get(s.claims, claim_id)
 
-          c = Map.get(s.claims, claim_id)
+            c = %{c | assumption_ids: [assumption.id | c.assumption_ids]}
 
-          c = %{c | assumption_ids: [assumption.id | c.assumption_ids]}
-
-          %{s | claims: Map.put(s.claims, claim_id, c)}
-
-        end)
-        |> persist()
+            %{s | claims: Map.put(s.claims, claim_id, c)}
+          end)
+          |> persist()
 
         {:reply, assumption, new_state}
 
@@ -549,6 +562,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         # Compute confidence from source_type. Caller-supplied confidence is
         # capped at the source_type ceiling to prevent self-grading.
         computed_confidence = confidence_ceiling_for_source(source_type)
+
         confidence =
           if caller_confidence do
             min(caller_confidence, computed_confidence)
@@ -558,33 +572,31 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
         evidence =
           Models.Evidence.new(
-          claim_id: claim_id,
-          summary: Keyword.fetch!(attrs, :summary),
-          direction: Keyword.get(attrs, :direction, :inconclusive),
-          strength: Keyword.get(attrs, :strength, 0.5),
-          confidence: confidence,
-          source_type: source_type,
-          source_ref: Keyword.get(attrs, :source_ref, ""),
-          actor_id: Keyword.get(attrs, :actor_id),
-          trace_id: Keyword.get(attrs, :trace_id),
-          artifact_paths: Keyword.get(attrs, :artifact_paths, []),
-          metadata: Keyword.get(attrs, :metadata, %{}),
-          id: Keyword.get(attrs, :id)
-        )
+            claim_id: claim_id,
+            summary: Keyword.fetch!(attrs, :summary),
+            direction: Keyword.get(attrs, :direction, :inconclusive),
+            strength: Keyword.get(attrs, :strength, 0.5),
+            confidence: confidence,
+            source_type: source_type,
+            source_ref: Keyword.get(attrs, :source_ref, ""),
+            actor_id: Keyword.get(attrs, :actor_id),
+            trace_id: Keyword.get(attrs, :trace_id),
+            artifact_paths: Keyword.get(attrs, :artifact_paths, []),
+            metadata: Keyword.get(attrs, :metadata, %{}),
+            id: Keyword.get(attrs, :id)
+          )
 
-      new_state =
-        state
-        |> put_in([:evidence, evidence.id], evidence)
-        |> then(fn s ->
+        new_state =
+          state
+          |> put_in([:evidence, evidence.id], evidence)
+          |> then(fn s ->
+            c = Map.get(s.claims, claim_id)
 
-          c = Map.get(s.claims, claim_id)
+            c = %{c | evidence_ids: [evidence.id | c.evidence_ids]}
 
-          c = %{c | evidence_ids: [evidence.id | c.evidence_ids]}
-
-          %{s | claims: Map.put(s.claims, claim_id, c)}
-
-        end)
-        |> persist()
+            %{s | claims: Map.put(s.claims, claim_id, c)}
+          end)
+          |> persist()
 
         {:reply, evidence, new_state}
 
@@ -603,30 +615,28 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       {:ok, _claim} ->
         attack =
           Models.Attack.new(
-          claim_id: claim_id,
-          description: Keyword.fetch!(attrs, :description),
-          target_kind: Keyword.get(attrs, :target_kind, "claim"),
-          target_id: Keyword.get(attrs, :target_id, ""),
-          severity: Keyword.get(attrs, :severity, 0.5),
-          status: Keyword.get(attrs, :status, :open),
-          resolution: Keyword.get(attrs, :resolution, ""),
-          metadata: Keyword.get(attrs, :metadata, %{}),
-          id: Keyword.get(attrs, :id)
-        )
+            claim_id: claim_id,
+            description: Keyword.fetch!(attrs, :description),
+            target_kind: Keyword.get(attrs, :target_kind, "claim"),
+            target_id: Keyword.get(attrs, :target_id, ""),
+            severity: Keyword.get(attrs, :severity, 0.5),
+            status: Keyword.get(attrs, :status, :open),
+            resolution: Keyword.get(attrs, :resolution, ""),
+            metadata: Keyword.get(attrs, :metadata, %{}),
+            id: Keyword.get(attrs, :id)
+          )
 
-      new_state =
-        state
-        |> put_in([:attacks, attack.id], attack)
-        |> then(fn s ->
+        new_state =
+          state
+          |> put_in([:attacks, attack.id], attack)
+          |> then(fn s ->
+            c = Map.get(s.claims, claim_id)
 
-          c = Map.get(s.claims, claim_id)
+            c = %{c | attack_ids: [attack.id | c.attack_ids]}
 
-          c = %{c | attack_ids: [attack.id | c.attack_ids]}
-
-          %{s | claims: Map.put(s.claims, claim_id, c)}
-
-        end)
-        |> persist()
+            %{s | claims: Map.put(s.claims, claim_id, c)}
+          end)
+          |> persist()
 
         {:reply, attack, new_state}
 
@@ -643,30 +653,28 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       {:ok, _claim} ->
         artifact =
           Models.Artifact.new(
-          claim_id: claim_id,
-          kind: Keyword.fetch!(attrs, :kind),
-          title: Keyword.fetch!(attrs, :title),
-          content: Keyword.get(attrs, :content, ""),
-          source_type: Keyword.get(attrs, :source_type, "manual"),
-          source_ref: Keyword.get(attrs, :source_ref, ""),
-          source_path: Keyword.get(attrs, :source_path, ""),
-          metadata: Keyword.get(attrs, :metadata, %{}),
-          id: Keyword.get(attrs, :id)
-        )
+            claim_id: claim_id,
+            kind: Keyword.fetch!(attrs, :kind),
+            title: Keyword.fetch!(attrs, :title),
+            content: Keyword.get(attrs, :content, ""),
+            source_type: Keyword.get(attrs, :source_type, "manual"),
+            source_ref: Keyword.get(attrs, :source_ref, ""),
+            source_path: Keyword.get(attrs, :source_path, ""),
+            metadata: Keyword.get(attrs, :metadata, %{}),
+            id: Keyword.get(attrs, :id)
+          )
 
-      new_state =
-        state
-        |> put_in([:artifacts, artifact.id], artifact)
-        |> then(fn s ->
+        new_state =
+          state
+          |> put_in([:artifacts, artifact.id], artifact)
+          |> then(fn s ->
+            c = Map.get(s.claims, claim_id)
 
-          c = Map.get(s.claims, claim_id)
+            c = %{c | artifact_ids: [artifact.id | c.artifact_ids]}
 
-          c = %{c | artifact_ids: [artifact.id | c.artifact_ids]}
-
-          %{s | claims: Map.put(s.claims, claim_id, c)}
-
-        end)
-        |> persist()
+            %{s | claims: Map.put(s.claims, claim_id, c)}
+          end)
+          |> persist()
 
         {:reply, artifact, new_state}
 
@@ -702,32 +710,32 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     case fetch_input(state, input_id) do
       {:ok, _input} ->
         hypothesis =
-        Models.InnovationHypothesis.new(
-          input_id: input_id,
-          title: Keyword.fetch!(attrs, :title),
-          statement: Keyword.fetch!(attrs, :statement),
-          summary: Keyword.get(attrs, :summary, ""),
-          rationale: Keyword.get(attrs, :rationale, ""),
-          recommended_mode: Keyword.get(attrs, :recommended_mode, ""),
-          target_type: Keyword.get(attrs, :target_type, ""),
-          target_title: Keyword.get(attrs, :target_title, ""),
-          target_source_strategy: Keyword.get(attrs, :target_source_strategy, ""),
-          mutable_fields: Keyword.get(attrs, :mutable_fields, []),
-          suggested_constraints: Keyword.get(attrs, :suggested_constraints, []),
-          eval_outline: Keyword.get(attrs, :eval_outline, []),
-          leverage: Keyword.get(attrs, :leverage, 0.5),
-          testability: Keyword.get(attrs, :testability, 0.5),
-          novelty: Keyword.get(attrs, :novelty, 0.5),
-          strategic_novelty: Keyword.get(attrs, :strategic_novelty, 0.5),
-          domain_differentiation: Keyword.get(attrs, :domain_differentiation, 0.5),
-          fork_specificity: Keyword.get(attrs, :fork_specificity, 0.5),
-          optimization_readiness: Keyword.get(attrs, :optimization_readiness, 0.5),
-          overall_score: Keyword.get(attrs, :overall_score, 0.0),
-          status: Keyword.get(attrs, :status, :proposed),
-          materialized_claim_id: Keyword.get(attrs, :materialized_claim_id, ""),
-          metadata: Keyword.get(attrs, :metadata, %{}),
-          id: Keyword.get(attrs, :id)
-        )
+          Models.InnovationHypothesis.new(
+            input_id: input_id,
+            title: Keyword.fetch!(attrs, :title),
+            statement: Keyword.fetch!(attrs, :statement),
+            summary: Keyword.get(attrs, :summary, ""),
+            rationale: Keyword.get(attrs, :rationale, ""),
+            recommended_mode: Keyword.get(attrs, :recommended_mode, ""),
+            target_type: Keyword.get(attrs, :target_type, ""),
+            target_title: Keyword.get(attrs, :target_title, ""),
+            target_source_strategy: Keyword.get(attrs, :target_source_strategy, ""),
+            mutable_fields: Keyword.get(attrs, :mutable_fields, []),
+            suggested_constraints: Keyword.get(attrs, :suggested_constraints, []),
+            eval_outline: Keyword.get(attrs, :eval_outline, []),
+            leverage: Keyword.get(attrs, :leverage, 0.5),
+            testability: Keyword.get(attrs, :testability, 0.5),
+            novelty: Keyword.get(attrs, :novelty, 0.5),
+            strategic_novelty: Keyword.get(attrs, :strategic_novelty, 0.5),
+            domain_differentiation: Keyword.get(attrs, :domain_differentiation, 0.5),
+            fork_specificity: Keyword.get(attrs, :fork_specificity, 0.5),
+            optimization_readiness: Keyword.get(attrs, :optimization_readiness, 0.5),
+            overall_score: Keyword.get(attrs, :overall_score, 0.0),
+            status: Keyword.get(attrs, :status, :proposed),
+            materialized_claim_id: Keyword.get(attrs, :materialized_claim_id, ""),
+            metadata: Keyword.get(attrs, :metadata, %{}),
+            id: Keyword.get(attrs, :id)
+          )
 
         new_state = put_in(state.hypotheses[hypothesis.id], hypothesis) |> persist()
         {:reply, hypothesis, new_state}
@@ -782,33 +790,31 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       {:ok, _claim} ->
         target =
           Models.ArtifactTarget.new(
-          claim_id: claim_id,
-          mode: Keyword.fetch!(attrs, :mode),
-          target_type: Keyword.fetch!(attrs, :target_type),
-          title: Keyword.fetch!(attrs, :title),
-          content: Keyword.get(attrs, :content, ""),
-          source_type: Keyword.get(attrs, :source_type, "manual"),
-          source_ref: Keyword.get(attrs, :source_ref, ""),
-          source_path: Keyword.get(attrs, :source_path, ""),
-          mutable_fields: Keyword.get(attrs, :mutable_fields, []),
-          invariant_constraints: Keyword.get(attrs, :invariant_constraints, %{}),
-          metadata: Keyword.get(attrs, :metadata, %{}),
-          id: Keyword.get(attrs, :id)
-        )
+            claim_id: claim_id,
+            mode: Keyword.fetch!(attrs, :mode),
+            target_type: Keyword.fetch!(attrs, :target_type),
+            title: Keyword.fetch!(attrs, :title),
+            content: Keyword.get(attrs, :content, ""),
+            source_type: Keyword.get(attrs, :source_type, "manual"),
+            source_ref: Keyword.get(attrs, :source_ref, ""),
+            source_path: Keyword.get(attrs, :source_path, ""),
+            mutable_fields: Keyword.get(attrs, :mutable_fields, []),
+            invariant_constraints: Keyword.get(attrs, :invariant_constraints, %{}),
+            metadata: Keyword.get(attrs, :metadata, %{}),
+            id: Keyword.get(attrs, :id)
+          )
 
-      new_state =
-        state
-        |> put_in([:targets, target.id], target)
-        |> then(fn s ->
+        new_state =
+          state
+          |> put_in([:targets, target.id], target)
+          |> then(fn s ->
+            c = Map.get(s.claims, claim_id)
 
-          c = Map.get(s.claims, claim_id)
+            c = %{c | target_ids: [target.id | c.target_ids]}
 
-          c = %{c | target_ids: [target.id | c.target_ids]}
-
-          %{s | claims: Map.put(s.claims, claim_id, c)}
-
-        end)
-        |> persist()
+            %{s | claims: Map.put(s.claims, claim_id, c)}
+          end)
+          |> persist()
 
         {:reply, target, new_state}
 
@@ -843,13 +849,11 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         state
         |> put_in([:eval_suites, suite.id], suite)
         |> then(fn s ->
-
           c = Map.get(s.claims, claim_id)
 
           c = %{c | eval_suite_ids: [suite.id | c.eval_suite_ids]}
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
-
         end)
         |> persist()
 
@@ -887,13 +891,11 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         state
         |> put_in([:mutation_candidates, candidate.id], candidate)
         |> then(fn s ->
-
           c = Map.get(s.claims, claim_id)
 
           c = %{c | mutation_candidate_ids: [candidate.id | c.mutation_candidate_ids]}
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
-
         end)
         |> persist()
 
@@ -936,13 +938,11 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         state
         |> put_in([:eval_runs, eval_run.id], eval_run)
         |> then(fn s ->
-
           c = Map.get(s.claims, claim_id)
 
           c = %{c | eval_run_ids: [eval_run.id | c.eval_run_ids]}
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
-
         end)
         |> persist()
 
@@ -981,56 +981,54 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     case fetch_claim(state, claim_id) do
       {:ok, _claim} ->
         existing =
-        do_artifacts_for_claim(state, claim_id)
-        |> Enum.find(fn a -> a.kind == kind and a.source_path == source_path end)
+          do_artifacts_for_claim(state, claim_id)
+          |> Enum.find(fn a -> a.kind == kind and a.source_path == source_path end)
 
-      result =
-        if existing do
-          updated =
-            existing
-            |> Map.put(:title, Keyword.fetch!(attrs, :title))
-            |> Map.put(:content, Keyword.get(attrs, :content, ""))
-            |> Map.put(:source_type, Keyword.get(attrs, :source_type, "manual"))
-            |> Map.put(:source_ref, Keyword.get(attrs, :source_ref, ""))
-            |> Map.put(:source_path, source_path)
-            |> Map.put(:updated_at, Models.utc_now())
-            |> Map.put(:metadata, Keyword.get(attrs, :metadata, %{}))
+        result =
+          if existing do
+            updated =
+              existing
+              |> Map.put(:title, Keyword.fetch!(attrs, :title))
+              |> Map.put(:content, Keyword.get(attrs, :content, ""))
+              |> Map.put(:source_type, Keyword.get(attrs, :source_type, "manual"))
+              |> Map.put(:source_ref, Keyword.get(attrs, :source_ref, ""))
+              |> Map.put(:source_path, source_path)
+              |> Map.put(:updated_at, Models.utc_now())
+              |> Map.put(:metadata, Keyword.get(attrs, :metadata, %{}))
 
-          new_state =
-            state
-            |> put_in([:artifacts, existing.id], updated)
-            |> persist()
+            new_state =
+              state
+              |> put_in([:artifacts, existing.id], updated)
+              |> persist()
 
-          {:reply, updated, new_state}
-        else
-          artifact =
-            Models.Artifact.new(
-              claim_id: claim_id,
-              kind: kind,
-              title: Keyword.fetch!(attrs, :title),
-              content: Keyword.get(attrs, :content, ""),
-              source_type: Keyword.get(attrs, :source_type, "manual"),
-              source_ref: Keyword.get(attrs, :source_ref, ""),
-              source_path: source_path,
-              metadata: Keyword.get(attrs, :metadata, %{})
-            )
+            {:reply, updated, new_state}
+          else
+            artifact =
+              Models.Artifact.new(
+                claim_id: claim_id,
+                kind: kind,
+                title: Keyword.fetch!(attrs, :title),
+                content: Keyword.get(attrs, :content, ""),
+                source_type: Keyword.get(attrs, :source_type, "manual"),
+                source_ref: Keyword.get(attrs, :source_ref, ""),
+                source_path: source_path,
+                metadata: Keyword.get(attrs, :metadata, %{})
+              )
 
-          new_state =
-            state
-            |> put_in([:artifacts, artifact.id], artifact)
-            |> then(fn s ->
+            new_state =
+              state
+              |> put_in([:artifacts, artifact.id], artifact)
+              |> then(fn s ->
+                c = Map.get(s.claims, claim_id)
 
-              c = Map.get(s.claims, claim_id)
+                c = %{c | artifact_ids: [artifact.id | c.artifact_ids]}
 
-              c = %{c | artifact_ids: [artifact.id | c.artifact_ids]}
+                %{s | claims: Map.put(s.claims, claim_id, c)}
+              end)
+              |> persist()
 
-              %{s | claims: Map.put(s.claims, claim_id, c)}
-
-            end)
-            |> persist()
-
-          {:reply, artifact, new_state}
-        end
+            {:reply, artifact, new_state}
+          end
 
         result
 
@@ -1044,12 +1042,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:assumptions_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.assumption_ids
-        |> Enum.map(&Map.get(state.assumptions, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.assumption_ids
+          |> Enum.map(&Map.get(state.assumptions, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1060,12 +1058,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:evidence_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.evidence_ids
-        |> Enum.map(&Map.get(state.evidence, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.evidence_ids
+          |> Enum.map(&Map.get(state.evidence, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1076,12 +1074,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:attacks_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.attack_ids
-        |> Enum.map(&Map.get(state.attacks, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.attack_ids
+          |> Enum.map(&Map.get(state.attacks, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1092,12 +1090,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:artifacts_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.artifact_ids
-        |> Enum.map(&Map.get(state.artifacts, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.artifact_ids
+          |> Enum.map(&Map.get(state.artifacts, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1108,12 +1106,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:inputs_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.input_ids
-        |> Enum.map(&Map.get(state.inputs, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.input_ids
+          |> Enum.map(&Map.get(state.inputs, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1124,12 +1122,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:hypotheses_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.hypothesis_ids
-        |> Enum.map(&Map.get(state.hypotheses, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.hypothesis_ids
+          |> Enum.map(&Map.get(state.hypotheses, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1140,12 +1138,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:protocols_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.protocol_ids
-        |> Enum.map(&Map.get(state.protocols, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.protocol_ids
+          |> Enum.map(&Map.get(state.protocols, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1156,12 +1154,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:targets_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.target_ids
-        |> Enum.map(&Map.get(state.targets, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.target_ids
+          |> Enum.map(&Map.get(state.targets, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1172,12 +1170,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:eval_suites_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.eval_suite_ids
-        |> Enum.map(&Map.get(state.eval_suites, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.eval_suite_ids
+          |> Enum.map(&Map.get(state.eval_suites, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1188,12 +1186,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:mutation_candidates_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.mutation_candidate_ids
-        |> Enum.map(&Map.get(state.mutation_candidates, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.mutation_candidate_ids
+          |> Enum.map(&Map.get(state.mutation_candidates, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1204,12 +1202,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:eval_runs_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.eval_run_ids
-        |> Enum.map(&Map.get(state.eval_runs, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.eval_run_ids
+          |> Enum.map(&Map.get(state.eval_runs, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1220,12 +1218,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:decisions_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.decision_ids
-        |> Enum.map(&Map.get(state.decisions, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.decision_ids
+          |> Enum.map(&Map.get(state.decisions, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1236,12 +1234,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:executions_for_claim, claim_id}, _from, state) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
-      result =
-        claim.execution_ids
-        |> Enum.map(&Map.get(state.executions, &1))
-        |> Enum.reject(&is_nil/1)
+        result =
+          claim.execution_ids
+          |> Enum.map(&Map.get(state.executions, &1))
+          |> Enum.reject(&is_nil/1)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1252,13 +1250,13 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:hypotheses_for_input, input_id}, _from, state) do
     case fetch_input(state, input_id) do
       {:ok, _input} ->
-      result =
-        state.hypotheses
-        |> Map.values()
-        |> Enum.filter(&(&1.input_id == input_id))
-        |> Enum.sort_by(& &1.created_at)
+        result =
+          state.hypotheses
+          |> Map.values()
+          |> Enum.filter(&(&1.input_id == input_id))
+          |> Enum.sort_by(& &1.created_at)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1269,13 +1267,13 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:protocols_for_input, input_id}, _from, state) do
     case fetch_input(state, input_id) do
       {:ok, _input} ->
-      result =
-        state.protocols
-        |> Map.values()
-        |> Enum.filter(&(&1.input_id == input_id))
-        |> Enum.sort_by(& &1.created_at)
+        result =
+          state.protocols
+          |> Map.values()
+          |> Enum.filter(&(&1.input_id == input_id))
+          |> Enum.sort_by(& &1.created_at)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1286,13 +1284,13 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def handle_call({:protocols_for_hypothesis, hypothesis_id}, _from, state) do
     case fetch_hypothesis(state, hypothesis_id) do
       {:ok, _hypothesis} ->
-      result =
-        state.protocols
-        |> Map.values()
-        |> Enum.filter(&(&1.hypothesis_id == hypothesis_id))
-        |> Enum.sort_by(& &1.created_at)
+        result =
+          state.protocols
+          |> Map.values()
+          |> Enum.filter(&(&1.hypothesis_id == hypothesis_id))
+          |> Enum.sort_by(& &1.created_at)
 
-      {:reply, result, state}
+        {:reply, result, state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1447,26 +1445,26 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         case fetch_decision(state, decision_id) do
           {:ok, decision} ->
             {:ok,
-              {
-                Keyword.get(attrs, :claim_id, decision.claim_id),
-                Keyword.get(attrs, :claim_title, decision.claim_title),
-                Keyword.get(attrs, :action_type, decision.action_type),
-                Keyword.get(attrs, :executor, decision.executor),
-                Keyword.get(attrs, :mode, decision.mode)
-              }}
+             {
+               Keyword.get(attrs, :claim_id, decision.claim_id),
+               Keyword.get(attrs, :claim_title, decision.claim_title),
+               Keyword.get(attrs, :action_type, decision.action_type),
+               Keyword.get(attrs, :executor, decision.executor),
+               Keyword.get(attrs, :mode, decision.mode)
+             }}
 
           {:error, :not_found} ->
             {:error, :decision_not_found}
         end
       else
         {:ok,
-          {
-            Keyword.fetch!(attrs, :claim_id),
-            Keyword.get(attrs, :claim_title, ""),
-            Keyword.fetch!(attrs, :action_type),
-            Keyword.get(attrs, :executor, :manual),
-            Keyword.get(attrs, :mode, "")
-          }}
+         {
+           Keyword.fetch!(attrs, :claim_id),
+           Keyword.get(attrs, :claim_title, ""),
+           Keyword.fetch!(attrs, :action_type),
+           Keyword.get(attrs, :executor, :manual),
+           Keyword.get(attrs, :mode, "")
+         }}
       end
 
     case result do
@@ -1474,56 +1472,53 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         {:reply, {:error, reason}, state}
 
       {:ok, {claim_id, claim_title, action_type, executor, mode}} ->
+        case fetch_claim(state, claim_id) do
+          {:ok, _claim} ->
+            final_claim_title =
+              if claim_title == "" do
+                case Map.get(state.claims, claim_id) do
+                  nil -> ""
+                  c -> c.title
+                end
+              else
+                claim_title
+              end
 
-    case fetch_claim(state, claim_id) do
-      {:ok, _claim} ->
-        final_claim_title =
-        if claim_title == "" do
-          case Map.get(state.claims, claim_id) do
-            nil -> ""
-            c -> c.title
-          end
-        else
-          claim_title
+            record =
+              Models.ExecutionRecord.new(
+                decision_id: decision_id,
+                claim_id: claim_id,
+                claim_title: final_claim_title,
+                action_type: action_type,
+                executor: executor,
+                status: Keyword.fetch!(attrs, :status),
+                mode: mode,
+                notes: Keyword.get(attrs, :notes, ""),
+                runtime_seconds: Keyword.get(attrs, :runtime_seconds),
+                cost_estimate_usd: Keyword.get(attrs, :cost_estimate_usd),
+                artifact_quality: Keyword.get(attrs, :artifact_quality),
+                artifact_paths: Keyword.get(attrs, :artifact_paths, []),
+                metadata: Keyword.get(attrs, :metadata, %{}),
+                id: Keyword.get(attrs, :id)
+              )
+
+            new_state =
+              state
+              |> put_in([:executions, record.id], record)
+              |> then(fn s ->
+                c = Map.get(s.claims, claim_id)
+
+                c = %{c | execution_ids: [record.id | c.execution_ids]}
+
+                %{s | claims: Map.put(s.claims, claim_id, c)}
+              end)
+              |> persist()
+
+            {:reply, record, new_state}
+
+          {:error, _} = error ->
+            {:reply, error, state}
         end
-
-      record =
-        Models.ExecutionRecord.new(
-          decision_id: decision_id,
-          claim_id: claim_id,
-          claim_title: final_claim_title,
-          action_type: action_type,
-          executor: executor,
-          status: Keyword.fetch!(attrs, :status),
-          mode: mode,
-          notes: Keyword.get(attrs, :notes, ""),
-          runtime_seconds: Keyword.get(attrs, :runtime_seconds),
-          cost_estimate_usd: Keyword.get(attrs, :cost_estimate_usd),
-          artifact_quality: Keyword.get(attrs, :artifact_quality),
-          artifact_paths: Keyword.get(attrs, :artifact_paths, []),
-          metadata: Keyword.get(attrs, :metadata, %{}),
-          id: Keyword.get(attrs, :id)
-        )
-
-      new_state =
-        state
-        |> put_in([:executions, record.id], record)
-        |> then(fn s ->
-
-          c = Map.get(s.claims, claim_id)
-
-          c = %{c | execution_ids: [record.id | c.execution_ids]}
-
-          %{s | claims: Map.put(s.claims, claim_id, c)}
-
-        end)
-        |> persist()
-
-        {:reply, record, new_state}
-
-      {:error, _} = error ->
-        {:reply, error, state}
-    end
     end
   end
 
@@ -1541,13 +1536,11 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         state
         |> put_in([:hypotheses, hypothesis_id], updated_hypothesis)
         |> then(fn s ->
-
           c = Map.get(s.claims, claim_id)
 
           c = %{c | hypothesis_ids: [hypothesis_id | c.hypothesis_ids]}
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
-
         end)
         |> persist()
 
@@ -1574,13 +1567,11 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         state
         |> put_in([:inputs, input_id], updated_input)
         |> then(fn s ->
-
           c = Map.get(s.claims, claim_id)
 
           c = %{c | input_ids: [input_id | c.input_ids]}
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
-
         end)
         |> persist()
 
@@ -1604,13 +1595,11 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         state
         |> put_in([:protocols, protocol_id], updated_protocol)
         |> then(fn s ->
-
           c = Map.get(s.claims, claim_id)
 
           c = %{c | protocol_ids: [protocol_id | c.protocol_ids]}
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
-
         end)
         |> persist()
 
@@ -1647,27 +1636,41 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
   # Helper functions
 
-
   # Safely round a number, converting integers to float first
   defp safe_round(value, decimals) when is_float(value), do: Float.round(value, decimals)
   defp safe_round(value, decimals) when is_integer(value), do: Float.round(value * 1.0, decimals)
   defp safe_round(value, _decimals), do: value
 
+  # Returns {:ok, state} | {:error, reason}. On any load failure the file
+  # is quarantined to `path <> ".corrupt.<ts>"` and the error is surfaced
+  # to the host (items 6/7) instead of silently starting from empty state.
   defp load_or_init(path) do
     if File.exists?(path) do
-      try do
-        load_from_file(path)
-      rescue
-        e in [Jason.DecodeError, File.Error, MatchError, KeyError] ->
-          Logger.error("Failed to load ledger from #{path}: #{inspect(e)}. Starting with empty state.")
-          # Preserve the corrupted file for forensic analysis
+      case load_from_file(path) do
+        {:ok, state} ->
+          {:ok, state}
+
+        {:error, reason} ->
           corrupt_path = path <> ".corrupt.#{System.system_time(:second)}"
-          File.cp(path, corrupt_path)
-          Logger.warning("Corrupted ledger backed up to #{corrupt_path}")
-          empty_state(path)
+
+          case File.cp(path, corrupt_path) do
+            :ok ->
+              Logger.error(
+                "Failed to load ledger from #{path}: #{inspect(reason)}. " <>
+                  "Original quarantined to #{corrupt_path}; refusing to start empty."
+              )
+
+            {:error, cp_reason} ->
+              Logger.error(
+                "Failed to load ledger from #{path}: #{inspect(reason)}; " <>
+                  "quarantine copy also failed: #{inspect(cp_reason)}"
+              )
+          end
+
+          {:error, {:corrupt_ledger, reason, %{path: path, quarantine: corrupt_path}}}
       end
     else
-      empty_state(path)
+      {:ok, empty_state(path)}
     end
   end
 
@@ -1692,71 +1695,141 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   end
 
   defp load_from_file(path) do
-    payload =
-      path
-      |> File.read!()
-      |> Jason.decode!()
+    with {:ok, contents} <- File.read(path),
+         {:ok, payload} <- decode_payload(contents),
+         :ok <- check_schema_version(payload),
+         :ok <- validate_payload_shape(payload),
+         {:ok, state} <- build_state(path, payload) do
+      {:ok, state}
+    end
+  end
 
-    %{
-      path: path,
-      claims:
-        Map.new(payload["claims"] || [], fn raw ->
-          {raw["id"], deserialize_claim(raw)}
-        end),
-      assumptions:
-        Map.new(payload["assumptions"] || [], fn raw ->
-          {raw["id"], deserialize_assumption(raw)}
-        end),
-      evidence:
-        Map.new(payload["evidence"] || [], fn raw ->
-          {raw["id"], deserialize_evidence(raw)}
-        end),
-      attacks:
-        Map.new(payload["attacks"] || [], fn raw ->
-          {raw["id"], deserialize_attack(raw)}
-        end),
-      artifacts:
-        Map.new(payload["artifacts"] || [], fn raw ->
-          {raw["id"], deserialize_artifact(raw)}
-        end),
-      inputs:
-        Map.new(payload["inputs"] || [], fn raw ->
-          {raw["id"], deserialize_input(raw)}
-        end),
-      hypotheses:
-        Map.new(payload["hypotheses"] || [], fn raw ->
-          {raw["id"], deserialize_hypothesis(raw)}
-        end),
-      protocols:
-        Map.new(payload["protocols"] || [], fn raw ->
-          {raw["id"], deserialize_protocol(raw)}
-        end),
-      targets:
-        Map.new(payload["targets"] || [], fn raw ->
-          {raw["id"], deserialize_target(raw)}
-        end),
-      eval_suites:
-        Map.new(payload["eval_suites"] || [], fn raw ->
-          {raw["id"], deserialize_eval_suite(raw)}
-        end),
-      mutation_candidates:
-        Map.new(payload["mutation_candidates"] || [], fn raw ->
-          {raw["id"], deserialize_mutation_candidate(raw)}
-        end),
-      eval_runs:
-        Map.new(payload["eval_runs"] || [], fn raw ->
-          {raw["id"], deserialize_eval_run(raw)}
-        end),
-      decisions:
-        Map.new(payload["decisions"] || [], fn raw ->
-          {raw["id"], deserialize_decision(raw)}
-        end),
-      executions:
-        Map.new(payload["executions"] || [], fn raw ->
-          {raw["id"], deserialize_execution(raw)}
-        end)
-    }
-    |> rebuild_indexes()
+  defp decode_payload(contents) do
+    case Jason.decode(contents) do
+      {:ok, payload} when is_map(payload) -> {:ok, payload}
+      {:ok, _other} -> {:error, :ledger_payload_not_a_map}
+      {:error, %Jason.DecodeError{} = e} -> {:error, {:invalid_json, e}}
+    end
+  end
+
+  # Item 7: the schema version written on every save is now checked on
+  # load. `migrate_payload/1` is the migration path stub: today only the
+  # current version exists, so anything else is rejected explicitly
+  # rather than mis-deserialized.
+  defp check_schema_version(payload) do
+    case Map.get(payload, "schema_version") do
+      @schema_version -> :ok
+      other -> {:error, {:unsupported_schema_version, other, expected: @schema_version}}
+    end
+  end
+
+  # Every collection, when present, must be a list of maps; anything else
+  # is a foreign/corrupt file, not data to coerce.
+  defp validate_payload_shape(payload) do
+    collections = [
+      "claims",
+      "assumptions",
+      "evidence",
+      "attacks",
+      "artifacts",
+      "inputs",
+      "hypotheses",
+      "protocols",
+      "targets",
+      "eval_suites",
+      "mutation_candidates",
+      "eval_runs",
+      "decisions",
+      "executions"
+    ]
+
+    Enum.reduce_while(collections, :ok, fn key, :ok ->
+      case Map.get(payload, key) do
+        nil ->
+          {:cont, :ok}
+
+        list when is_list(list) ->
+          if Enum.all?(list, &is_map/1) do
+            {:cont, :ok}
+          else
+            {:halt, {:error, {:invalid_collection_entries, key}}}
+          end
+
+        _other ->
+          {:halt, {:error, {:invalid_collection, key}}}
+      end
+    end)
+  end
+
+  defp build_state(path, payload) do
+    state =
+      %{
+        path: path,
+        claims:
+          Map.new(payload["claims"] || [], fn raw ->
+            {raw["id"], deserialize_claim(raw)}
+          end),
+        assumptions:
+          Map.new(payload["assumptions"] || [], fn raw ->
+            {raw["id"], deserialize_assumption(raw)}
+          end),
+        evidence:
+          Map.new(payload["evidence"] || [], fn raw ->
+            {raw["id"], deserialize_evidence(raw)}
+          end),
+        attacks:
+          Map.new(payload["attacks"] || [], fn raw ->
+            {raw["id"], deserialize_attack(raw)}
+          end),
+        artifacts:
+          Map.new(payload["artifacts"] || [], fn raw ->
+            {raw["id"], deserialize_artifact(raw)}
+          end),
+        inputs:
+          Map.new(payload["inputs"] || [], fn raw ->
+            {raw["id"], deserialize_input(raw)}
+          end),
+        hypotheses:
+          Map.new(payload["hypotheses"] || [], fn raw ->
+            {raw["id"], deserialize_hypothesis(raw)}
+          end),
+        protocols:
+          Map.new(payload["protocols"] || [], fn raw ->
+            {raw["id"], deserialize_protocol(raw)}
+          end),
+        targets:
+          Map.new(payload["targets"] || [], fn raw ->
+            {raw["id"], deserialize_target(raw)}
+          end),
+        eval_suites:
+          Map.new(payload["eval_suites"] || [], fn raw ->
+            {raw["id"], deserialize_eval_suite(raw)}
+          end),
+        mutation_candidates:
+          Map.new(payload["mutation_candidates"] || [], fn raw ->
+            {raw["id"], deserialize_mutation_candidate(raw)}
+          end),
+        eval_runs:
+          Map.new(payload["eval_runs"] || [], fn raw ->
+            {raw["id"], deserialize_eval_run(raw)}
+          end),
+        decisions:
+          Map.new(payload["decisions"] || [], fn raw ->
+            {raw["id"], deserialize_decision(raw)}
+          end),
+        executions:
+          Map.new(payload["executions"] || [], fn raw ->
+            {raw["id"], deserialize_execution(raw)}
+          end)
+      }
+      |> rebuild_indexes()
+
+    {:ok, state}
+  rescue
+    # Broadened rescue (item 7): any deserialization failure — bad enum,
+    # non-numeric field, missing key shape — is a load error, not a crash
+    # or a silently emptied state.
+    e -> {:error, {:invalid_ledger_data, e}}
   end
 
   defp persist(state) do
@@ -1844,15 +1917,57 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     state
   end
 
-  # Safe atom conversion: tries existing atom first, falls back to String.to_atom
-  defp safe_to_atom(str) when is_binary(str) do
-    try do
-      String.to_existing_atom(str)
-    rescue
-      ArgumentError -> String.to_atom(str)
+  # Item 5: persisted enum strings are converted ONLY against a per-field
+  # whitelist of known atoms. The previous implementation fell back to
+  # String.to_atom/1, so a crafted ledger file could exhaust the atom
+  # table. Unknown values fall back to the field's default and are logged.
+  @claim_status_atoms [:proposed, :active, :supported, :contested, :falsified, :archived]
+  @direction_atoms [:support, :contradict, :inconclusive]
+  @attack_status_atoms [:open, :resolved, :dismissed]
+  @artifact_kind_atoms [:method, :paper, :data, :code, :report, :other]
+  @hypothesis_status_atoms [:proposed, :materialized, :rejected, :archived]
+  @protocol_status_atoms [:draft, :ready, :materialized, :blocked, :archived]
+  @review_status_atoms [:pending, :approved, :rejected]
+  @execution_status_atoms [:running, :succeeded, :failed, :skipped]
+  @executor_atoms [:manual, :llm, :code, :host, :system]
+  @action_type_atoms [
+    :run_experiment,
+    :challenge_assumption,
+    :triage_attack,
+    :collect_counterevidence,
+    :reproduce_result,
+    :propose_hypothesis,
+    :analyze_failure,
+    :generate_idea,
+    :generate_method,
+    :synthesize_paper,
+    :design_mutation,
+    :synthesize_report,
+    :promote_winner
+  ]
+
+  defp enum_atom(value, allowed, default)
+  defp enum_atom(nil, _allowed, _default), do: nil
+  defp enum_atom(value, _allowed, _default) when is_atom(value), do: value
+
+  defp enum_atom(value, allowed, default) when is_binary(value) do
+    case Enum.find(allowed, fn atom -> Atom.to_string(atom) == value end) do
+      nil ->
+        Logger.warning(
+          "Unknown persisted enum value #{inspect(value)}; falling back to #{inspect(default)}"
+        )
+
+        default
+
+      atom ->
+        atom
     end
   end
-  defp safe_to_atom(atom) when is_atom(atom), do: atom
+
+  defp enum_atom(value, _allowed, default) do
+    Logger.warning("Non-string persisted enum value #{inspect(value)}; using #{inspect(default)}")
+    default
+  end
 
   # Deserialization helpers
   defp deserialize_claim(raw) do
@@ -1860,7 +1975,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       id: raw["id"],
       title: raw["title"],
       statement: raw["statement"],
-      status: safe_to_atom(raw["status"] || "proposed"),
+      status: enum_atom(raw["status"], @claim_status_atoms, :proposed),
       novelty: raw["novelty"],
       falsifiability: raw["falsifiability"],
       confidence: raw["confidence"],
@@ -1902,7 +2017,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       id: raw["id"],
       claim_id: raw["claim_id"],
       summary: raw["summary"],
-      direction: safe_to_atom(raw["direction"] || "inconclusive"),
+      direction: enum_atom(raw["direction"], @direction_atoms, :inconclusive),
       strength: raw["strength"],
       confidence: raw["confidence"],
       source_type: raw["source_type"],
@@ -1923,7 +2038,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       target_kind: raw["target_kind"],
       target_id: raw["target_id"],
       severity: raw["severity"],
-      status: safe_to_atom(raw["status"] || "open"),
+      status: enum_atom(raw["status"], @attack_status_atoms, :open),
       created_at: raw["created_at"],
       resolution: raw["resolution"],
       actor_id: raw["actor_id"],
@@ -1936,7 +2051,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     Models.Artifact.new(
       id: raw["id"],
       claim_id: raw["claim_id"],
-      kind: safe_to_atom(raw["kind"] || "method"),
+      kind: enum_atom(raw["kind"], @artifact_kind_atoms, :method),
       title: raw["title"],
       content: raw["content"],
       source_type: raw["source_type"],
@@ -1989,7 +2104,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       fork_specificity: raw["fork_specificity"],
       optimization_readiness: raw["optimization_readiness"],
       overall_score: raw["overall_score"],
-      status: safe_to_atom(raw["status"] || "proposed"),
+      status: enum_atom(raw["status"], @hypothesis_status_atoms, :proposed),
       materialized_claim_id: raw["materialized_claim_id"],
       created_at: raw["created_at"],
       updated_at: raw["updated_at"],
@@ -2003,7 +2118,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       input_id: raw["input_id"],
       hypothesis_id: raw["hypothesis_id"],
       recommended_mode: raw["recommended_mode"],
-      status: safe_to_atom(raw["status"] || "draft"),
+      status: enum_atom(raw["status"], @protocol_status_atoms, :draft),
       artifact_candidates: raw["artifact_candidates"] || [],
       target_spec: raw["target_spec"] || %{},
       eval_plan: raw["eval_plan"] || %{},
@@ -2068,7 +2183,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       source_type: raw["source_type"],
       source_ref: raw["source_ref"],
       source_path: raw["source_path"],
-      review_status: safe_to_atom(raw["review_status"] || "pending"),
+      review_status: enum_atom(raw["review_status"], @review_status_atoms, :pending),
       review_notes: raw["review_notes"],
       created_at: raw["created_at"],
       updated_at: raw["updated_at"],
@@ -2102,8 +2217,8 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       id: raw["id"],
       claim_id: raw["claim_id"],
       claim_title: raw["claim_title"],
-      action_type: safe_to_atom(raw["action_type"]),
-      executor: safe_to_atom(raw["executor"]),
+      action_type: enum_atom(raw["action_type"], @action_type_atoms, nil),
+      executor: enum_atom(raw["executor"], @executor_atoms, :manual),
       mode: raw["mode"],
       stage: raw["stage"],
       priority: raw["priority"],
@@ -2121,9 +2236,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       decision_id: raw["decision_id"],
       claim_id: raw["claim_id"],
       claim_title: raw["claim_title"],
-      action_type: safe_to_atom(raw["action_type"]),
-      executor: safe_to_atom(raw["executor"]),
-      status: safe_to_atom(raw["status"]),
+      action_type: enum_atom(raw["action_type"], @action_type_atoms, nil),
+      executor: enum_atom(raw["executor"], @executor_atoms, :manual),
+      status: enum_atom(raw["status"], @execution_status_atoms, :running),
       mode: raw["mode"],
       notes: raw["notes"],
       runtime_seconds: raw["runtime_seconds"],
@@ -2139,74 +2254,88 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     # Clear all claim indexes
     state =
       Enum.reduce(state.claims, state, fn {id, claim}, acc ->
-        cleared = %{claim |
-          assumption_ids: [],
-          evidence_ids: [],
-          attack_ids: [],
-          artifact_ids: [],
-          input_ids: [],
-          hypothesis_ids: [],
-          protocol_ids: [],
-          target_ids: [],
-          eval_suite_ids: [],
-          mutation_candidate_ids: [],
-          eval_run_ids: [],
-          decision_ids: [],
-          execution_ids: []
+        cleared = %{
+          claim
+          | assumption_ids: [],
+            evidence_ids: [],
+            attack_ids: [],
+            artifact_ids: [],
+            input_ids: [],
+            hypothesis_ids: [],
+            protocol_ids: [],
+            target_ids: [],
+            eval_suite_ids: [],
+            mutation_candidate_ids: [],
+            eval_run_ids: [],
+            decision_ids: [],
+            execution_ids: []
         }
+
         %{acc | claims: Map.put(acc.claims, id, cleared)}
       end)
 
     # Rebuild indexes - use struct update syntax instead of update_in/Access
-    state = Enum.reduce(state.assumptions, state, fn {_id, assumption}, acc ->
-      update_claim_field(acc, assumption.claim_id, :assumption_ids, assumption.id)
-    end)
-
-    state = Enum.reduce(state.evidence, state, fn {_id, evidence}, acc ->
-      update_claim_field(acc, evidence.claim_id, :evidence_ids, evidence.id)
-    end)
-
-    state = Enum.reduce(state.attacks, state, fn {_id, attack}, acc ->
-      update_claim_field(acc, attack.claim_id, :attack_ids, attack.id)
-    end)
-
-    state = Enum.reduce(state.artifacts, state, fn {_id, artifact}, acc ->
-      update_claim_field(acc, artifact.claim_id, :artifact_ids, artifact.id)
-    end)
-
-    state = Enum.reduce(state.inputs, state, fn {_id, input}, acc ->
-      Enum.reduce(input.linked_claim_ids, acc, fn claim_id, inner_acc ->
-        update_claim_field(inner_acc, claim_id, :input_ids, input.id)
+    state =
+      Enum.reduce(state.assumptions, state, fn {_id, assumption}, acc ->
+        update_claim_field(acc, assumption.claim_id, :assumption_ids, assumption.id)
       end)
-    end)
 
-    state = Enum.reduce(state.hypotheses, state, fn {_id, hypothesis}, acc ->
-      update_claim_field(acc, hypothesis.materialized_claim_id, :hypothesis_ids, hypothesis.id)
-    end)
+    state =
+      Enum.reduce(state.evidence, state, fn {_id, evidence}, acc ->
+        update_claim_field(acc, evidence.claim_id, :evidence_ids, evidence.id)
+      end)
 
-    state = Enum.reduce(state.protocols, state, fn {_id, protocol}, acc ->
-      update_claim_field(acc, protocol.materialized_claim_id, :protocol_ids, protocol.id)
-    end)
+    state =
+      Enum.reduce(state.attacks, state, fn {_id, attack}, acc ->
+        update_claim_field(acc, attack.claim_id, :attack_ids, attack.id)
+      end)
 
-    state = Enum.reduce(state.targets, state, fn {_id, target}, acc ->
-      update_claim_field(acc, target.claim_id, :target_ids, target.id)
-    end)
+    state =
+      Enum.reduce(state.artifacts, state, fn {_id, artifact}, acc ->
+        update_claim_field(acc, artifact.claim_id, :artifact_ids, artifact.id)
+      end)
 
-    state = Enum.reduce(state.eval_suites, state, fn {_id, suite}, acc ->
-      update_claim_field(acc, suite.claim_id, :eval_suite_ids, suite.id)
-    end)
+    state =
+      Enum.reduce(state.inputs, state, fn {_id, input}, acc ->
+        Enum.reduce(input.linked_claim_ids, acc, fn claim_id, inner_acc ->
+          update_claim_field(inner_acc, claim_id, :input_ids, input.id)
+        end)
+      end)
 
-    state = Enum.reduce(state.mutation_candidates, state, fn {_id, candidate}, acc ->
-      update_claim_field(acc, candidate.claim_id, :mutation_candidate_ids, candidate.id)
-    end)
+    state =
+      Enum.reduce(state.hypotheses, state, fn {_id, hypothesis}, acc ->
+        update_claim_field(acc, hypothesis.materialized_claim_id, :hypothesis_ids, hypothesis.id)
+      end)
 
-    state = Enum.reduce(state.eval_runs, state, fn {_id, eval_run}, acc ->
-      update_claim_field(acc, eval_run.claim_id, :eval_run_ids, eval_run.id)
-    end)
+    state =
+      Enum.reduce(state.protocols, state, fn {_id, protocol}, acc ->
+        update_claim_field(acc, protocol.materialized_claim_id, :protocol_ids, protocol.id)
+      end)
 
-    state = Enum.reduce(state.decisions, state, fn {_id, decision}, acc ->
-      update_claim_field(acc, decision.claim_id, :decision_ids, decision.id)
-    end)
+    state =
+      Enum.reduce(state.targets, state, fn {_id, target}, acc ->
+        update_claim_field(acc, target.claim_id, :target_ids, target.id)
+      end)
+
+    state =
+      Enum.reduce(state.eval_suites, state, fn {_id, suite}, acc ->
+        update_claim_field(acc, suite.claim_id, :eval_suite_ids, suite.id)
+      end)
+
+    state =
+      Enum.reduce(state.mutation_candidates, state, fn {_id, candidate}, acc ->
+        update_claim_field(acc, candidate.claim_id, :mutation_candidate_ids, candidate.id)
+      end)
+
+    state =
+      Enum.reduce(state.eval_runs, state, fn {_id, eval_run}, acc ->
+        update_claim_field(acc, eval_run.claim_id, :eval_run_ids, eval_run.id)
+      end)
+
+    state =
+      Enum.reduce(state.decisions, state, fn {_id, decision}, acc ->
+        update_claim_field(acc, decision.claim_id, :decision_ids, decision.id)
+      end)
 
     Enum.reduce(state.executions, state, fn {_id, execution}, acc ->
       update_claim_field(acc, execution.claim_id, :execution_ids, execution.id)
@@ -2216,7 +2345,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   # Helper to safely prepend an ID to a claim's list field without Access behaviour
   defp update_claim_field(state, claim_id, field, new_id) do
     case Map.get(state.claims, claim_id) do
-      nil -> state
+      nil ->
+        state
+
       claim ->
         updated = Map.update!(claim, field, fn ids -> [new_id | ids] end)
         %{state | claims: Map.put(state.claims, claim_id, updated)}
@@ -2225,6 +2356,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
   defp refresh_all_in_state(state) do
     state = rebuild_indexes(state)
+
     Enum.reduce(state.claims, state, fn {claim_id, _claim}, acc ->
       refresh_claim_in_state(acc, claim_id)
     end)
@@ -2234,6 +2366,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     metrics = do_claim_metrics(state, claim_id)
 
     claim = Map.get(state.claims, claim_id)
+
     if is_nil(claim) do
       state
     else
@@ -2244,9 +2377,14 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
           claim.status
         end
 
-      # Likelihood-ratio weighted Bayesian update
-      # Prior weight decreases with total evidence strength, not count
-      prior = claim.confidence || 0.5
+      # Likelihood-ratio weighted update against a FIXED neutral prior
+      # (item 1). The previous implementation used the claim's stored
+      # confidence — i.e. the previous posterior — as the prior, and
+      # persist/1 refreshes on every mutation, so confidence drifted with
+      # the number of saves. Confidence is now a pure function of the
+      # evidence set: same evidence, same confidence, however often the
+      # ledger is saved, refreshed, or reloaded.
+      prior = 0.5
       evidence_ratio = metrics["belief"]
       evidence_weight = metrics["evidence_weight"] || 0.0
       _evidence_count = metrics["evidence_count"] || 0
@@ -2275,8 +2413,10 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
     if is_nil(claim) do
       %{
-        "belief" => 0.0,
+        "belief" => 0.5,
         "uncertainty" => 1.0,
+        "ignorance" => 1.0,
+        "disagreement" => 0.0,
         "support_score" => 0.0,
         "contradict_score" => 0.0,
         "inconclusive_score" => 0.0,
@@ -2372,14 +2512,29 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
       evidence_weight = support_score + contradict_score + inconclusive_score
 
-      {belief, uncertainty} =
+      # Item 2: belief/ignorance/disagreement are three distinct
+      # quantities. Previously "uncertainty" measured only disagreement
+      # while being consumed as ignorance, and a claim with no evidence
+      # read as maximally disbelieved (belief 0.0). Now:
+      # - belief: neutral 0.5 at zero evidence mass
+      # - ignorance: 1/(1+evidence_weight) — how little evidence exists
+      # - disagreement: balance of support vs contradict — how much the
+      #   existing evidence conflicts
+      # - uncertainty: kept as a display aggregate, max of the two.
+      {belief, ignorance, disagreement} =
         if evidence_weight == 0 do
-          {0.0, 1.0}
+          {0.5, 1.0, 0.0}
         else
           belief = Models.clamp((support_score + 0.5 * inconclusive_score) / evidence_weight)
-          uncertainty = Models.clamp(1.0 - abs(support_score - contradict_score) / evidence_weight)
-          {belief, uncertainty}
+
+          disagreement =
+            Models.clamp(1.0 - abs(support_score - contradict_score) / evidence_weight)
+
+          ignorance = Models.clamp(1.0 / (1.0 + evidence_weight))
+          {belief, ignorance, disagreement}
         end
+
+      uncertainty = max(ignorance, disagreement)
 
       open_attacks = Enum.filter(attacks, &(&1.status == :open))
       open_attack_load = Models.clamp(Enum.sum(Enum.map(open_attacks, & &1.severity)) / 2.0)
@@ -2420,6 +2575,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           if length(scores) > 0 do
             average_score = Enum.sum(scores) / length(scores)
+
             pass_rate =
               if length(passes) > 0 do
                 Enum.count(passes, & &1) / length(passes)
@@ -2454,7 +2610,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
       {_, stagnation_candidate_count} =
         Enum.reduce(sorted_by_creation, {-1.0, 0}, fn {_cand, avg_score},
-                                                         {running_best, stagnation_count} ->
+                                                      {running_best, stagnation_count} ->
           if avg_score > running_best + 1.0e-9 do
             {avg_score, 0}
           else
@@ -2462,12 +2618,18 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
           end
         end)
 
-      threshold_met = Enum.any?(eval_suites, fn suite -> best_candidate_score >= suite.pass_threshold end)
+      threshold_met =
+        Enum.any?(eval_suites, fn suite -> best_candidate_score >= suite.pass_threshold end)
 
-      promoted_candidate_count = Enum.count(targets, &(&1.promoted_candidate_id != "" and not is_nil(&1.promoted_candidate_id)))
+      promoted_candidate_count =
+        Enum.count(
+          targets,
+          &(&1.promoted_candidate_id != "" and not is_nil(&1.promoted_candidate_id))
+        )
 
       # Execution metrics
       total_runtime_seconds = Enum.sum(Enum.map(executions, &(&1.runtime_seconds || 0.0)))
+
       failed_runtime_seconds =
         executions
         |> Enum.filter(&(&1.status == :failed))
@@ -2475,6 +2637,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         |> Enum.sum()
 
       total_cost_usd = Enum.sum(Enum.map(executions, &(&1.cost_estimate_usd || 0.0)))
+
       failed_cost_usd =
         executions
         |> Enum.filter(&(&1.status == :failed))
@@ -2495,6 +2658,8 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       %{
         "belief" => safe_round(belief, 6),
         "uncertainty" => safe_round(uncertainty, 6),
+        "ignorance" => safe_round(ignorance, 6),
+        "disagreement" => safe_round(disagreement, 6),
         "support_score" => safe_round(support_score, 6),
         "contradict_score" => safe_round(contradict_score, 6),
         "inconclusive_score" => safe_round(inconclusive_score, 6),
@@ -2506,8 +2671,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         "input_count" => length(inputs),
         "hypothesis_count" => length(hypotheses),
         "protocol_count" => length(protocols),
-        "ready_protocol_count" =>
-          Enum.count(protocols, &(&1.status in [:ready, :materialized])),
+        "ready_protocol_count" => Enum.count(protocols, &(&1.status in [:ready, :materialized])),
         "method_artifact_count" => method_artifact_count,
         "paper_artifact_count" => paper_artifact_count,
         "target_count" => length(targets),
@@ -2535,9 +2699,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         "failed_cost_usd" => safe_round(failed_cost_usd, 6),
         "average_artifact_quality" => safe_round(average_artifact_quality, 6),
         "highest_risk_assumption_id" =>
-          (if highest_risk_assumption, do: highest_risk_assumption.id, else: ""),
+          if(highest_risk_assumption, do: highest_risk_assumption.id, else: ""),
         "highest_risk_assumption_risk" =>
-          safe_round((if highest_risk_assumption, do: highest_risk_assumption.risk, else: 0.0), 6),
+          safe_round(if(highest_risk_assumption, do: highest_risk_assumption.risk, else: 0.0), 6),
         "autoresearch_series_run_count" => Map.get(autoresearch_series, "total_runs", 0),
         "autoresearch_series_keep_rate" =>
           safe_round(Map.get(autoresearch_series, "keep_rate", 0.0), 6),
@@ -2558,7 +2722,8 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
           Map.get(autoresearch_aggregate, "plateau_branch_count", 0),
         "autoresearch_total_run_count_all_branches" =>
           Map.get(autoresearch_aggregate, "total_runs", 0),
-        "autoresearch_best_branch" => Map.get(autoresearch_aggregate, "preferred_branch", "") |> String.trim(),
+        "autoresearch_best_branch" =>
+          Map.get(autoresearch_aggregate, "preferred_branch", "") |> String.trim(),
         "autoresearch_aggregate_keep_rate" =>
           safe_round(Map.get(autoresearch_aggregate, "keep_rate", 0.0), 6),
         "autoresearch_aggregate_crash_rate" =>
@@ -2619,14 +2784,17 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   @default_half_life_days 365.0
 
   defp half_life_for_claim(claim) do
-    domain = get_in(claim, [Access.key(:metadata, %{}), "domain"]) ||
-             get_in(claim, [Access.key(:metadata, %{}), :domain])
+    domain =
+      get_in(claim, [Access.key(:metadata, %{}), "domain"]) ||
+        get_in(claim, [Access.key(:metadata, %{}), :domain])
 
     case domain do
       d when d in ["formal_math", "mathematics", "logic", "proof", "theorem"] ->
         :infinity
+
       d when d in ["ml_research", "software", "benchmark", "framework"] ->
         180.0
+
       _ ->
         @default_half_life_days
     end
@@ -2638,6 +2806,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     case half_life do
       :infinity ->
         base_weight
+
       days when is_number(days) ->
         age_days = evidence_age_days(evidence.created_at)
         decay = :math.pow(2.0, -age_days / days)
@@ -2646,6 +2815,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   end
 
   defp evidence_age_days(nil), do: 0.0
+
   defp evidence_age_days(created_at) when is_binary(created_at) do
     case DateTime.from_iso8601(created_at) do
       {:ok, dt, _offset} ->
@@ -2657,6 +2827,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         0.0
     end
   end
+
   defp evidence_age_days(_), do: 0.0
 
   # Helper functions for fetching entities
@@ -2716,14 +2887,15 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     end
   end
 
-
   defp do_assumptions_for_claim(state, claim_id) do
     case fetch_claim(state, claim_id) do
       {:ok, claim} ->
         claim.assumption_ids
         |> Enum.map(&Map.get(state.assumptions, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2733,7 +2905,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.evidence_ids
         |> Enum.map(&Map.get(state.evidence, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2743,7 +2917,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.attack_ids
         |> Enum.map(&Map.get(state.attacks, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2753,7 +2929,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.artifact_ids
         |> Enum.map(&Map.get(state.artifacts, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2763,7 +2941,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.input_ids
         |> Enum.map(&Map.get(state.inputs, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2773,7 +2953,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.hypothesis_ids
         |> Enum.map(&Map.get(state.hypotheses, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2783,7 +2965,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.protocol_ids
         |> Enum.map(&Map.get(state.protocols, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2793,7 +2977,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.target_ids
         |> Enum.map(&Map.get(state.targets, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2803,7 +2989,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.eval_suite_ids
         |> Enum.map(&Map.get(state.eval_suites, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2813,7 +3001,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.mutation_candidate_ids
         |> Enum.map(&Map.get(state.mutation_candidates, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2823,7 +3013,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.eval_run_ids
         |> Enum.map(&Map.get(state.eval_runs, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2833,7 +3025,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.decision_ids
         |> Enum.map(&Map.get(state.decisions, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -2843,9 +3037,12 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         claim.execution_ids
         |> Enum.map(&Map.get(state.executions, &1))
         |> Enum.reject(&is_nil/1)
-      _ -> []
+
+      _ ->
+        []
     end
   end
+
   defp maybe_default("", default), do: default
   defp maybe_default(nil, default), do: default
   defp maybe_default(value, _default), do: value
