@@ -1909,12 +1909,39 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         |> Enum.map(&Models.serialize_struct/1)
     }
 
-    File.mkdir_p!(Path.dirname(state.path))
-    tmp_path = state.path <> ".tmp"
-    File.write!(tmp_path, Jason.encode!(payload, pretty: true) <> "\n")
-    File.rename!(tmp_path, state.path)
+    durable_write!(state.path, Jason.encode!(payload, pretty: true) <> "\n")
 
     state
+  end
+
+  # Item 15: durable write protocol for the JSON store.
+  # tmp file -> :file.sync(tmp) -> rename -> :file.sync(parent dir).
+  # Without the two syncs, a power loss can lose a write the ledger
+  # already acknowledged even though rename itself is atomic on POSIX.
+  defp durable_write!(path, contents) do
+    File.mkdir_p!(Path.dirname(path))
+    tmp_path = path <> ".tmp"
+
+    {:ok, io} = File.open(tmp_path, [:write])
+    IO.binwrite(io, contents)
+    :ok = :file.sync(io)
+    :ok = File.close(io)
+
+    File.rename!(tmp_path, path)
+    sync_directory(Path.dirname(path))
+    :ok
+  end
+
+  defp sync_directory(dir) do
+    case :file.open(String.to_charlist(dir), [:read]) do
+      {:ok, io} ->
+        :file.sync(io)
+        :file.close(io)
+        :ok
+
+      {:error, _} ->
+        :ok
+    end
   end
 
   # Item 5: persisted enum strings are converted ONLY against a per-field
