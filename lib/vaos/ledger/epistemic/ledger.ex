@@ -151,6 +151,30 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   end
 
   @doc """
+  Atomically register an experiment: an artifact target, its eval
+  suite, and zero or more mutation candidates, in ONE call (item 17).
+
+  `spec` is a keyword list:
+
+      [
+        target: [claim_id: ..., mode: ..., target_type: ..., title: ...],
+        eval_suite: [name: ..., compatible_target_type: ...],
+        candidates: [[summary: ..., content: ...], ...]
+      ]
+
+  The suite's and candidates' `claim_id`/`target_id` are taken from
+  the target being registered. Everything is validated and every
+  struct is constructed BEFORE any state is mutated, so a failure
+  returns `{:error, reason}` and leaves zero new entities -- unlike
+  the register_target/register_eval_suite/add_mutation_candidate
+  sequence, whose mid-sequence failures orphaned entities in the
+  2026-12-09 dogfood.
+  """
+  def register_experiment(spec, server \\ __MODULE__) do
+    GenServer.call(server, {:register_experiment, spec})
+  end
+
+  @doc """
   Record an evaluation run.
   """
   def record_eval_run(attrs, server \\ __MODULE__) do
@@ -918,6 +942,109 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         |> persist([claim_id])
 
       {:reply, candidate, new_state}
+    else
+      {:error, _} = error -> {:reply, error, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:register_experiment, spec}, _from, state) do
+    with {:ok, target_attrs} <- spec_section(spec, :target),
+         {:ok, suite_attrs} <- spec_section(spec, :eval_suite),
+         :ok <- require_keys(target_attrs, [:claim_id, :mode, :target_type, :title]),
+         :ok <- require_keys(suite_attrs, [:name, :compatible_target_type]),
+         {:ok, candidates_attrs} <- spec_candidates(spec),
+         :ok <-
+           validate_candidate_attrs(candidates_attrs),
+         {:ok, _claim} <- fetch_claim(state, Keyword.fetch!(target_attrs, :claim_id)) do
+      claim_id = Keyword.fetch!(target_attrs, :claim_id)
+
+      try do
+        target =
+          Models.ArtifactTarget.new(
+            claim_id: claim_id,
+            mode: Keyword.fetch!(target_attrs, :mode),
+            target_type: Keyword.fetch!(target_attrs, :target_type),
+            title: Keyword.fetch!(target_attrs, :title),
+            content: Keyword.get(target_attrs, :content, ""),
+            source_type: Keyword.get(target_attrs, :source_type, "manual"),
+            source_ref: Keyword.get(target_attrs, :source_ref, ""),
+            source_path: Keyword.get(target_attrs, :source_path, ""),
+            mutable_fields: Keyword.get(target_attrs, :mutable_fields, []),
+            invariant_constraints: Keyword.get(target_attrs, :invariant_constraints, %{}),
+            metadata: Keyword.get(target_attrs, :metadata, %{}),
+            id: Keyword.get(target_attrs, :id)
+          )
+
+        suite =
+          Models.EvalSuite.new(
+            claim_id: claim_id,
+            target_id: target.id,
+            name: Keyword.fetch!(suite_attrs, :name),
+            compatible_target_type: Keyword.fetch!(suite_attrs, :compatible_target_type),
+            scoring_method: Keyword.get(suite_attrs, :scoring_method, "binary"),
+            aggregation: Keyword.get(suite_attrs, :aggregation, "average"),
+            pass_threshold: Keyword.get(suite_attrs, :pass_threshold, 1.0),
+            repetitions: Keyword.get(suite_attrs, :repetitions, 1),
+            cases: Keyword.get(suite_attrs, :cases, []),
+            metadata: Keyword.get(suite_attrs, :metadata, %{}),
+            id: Keyword.get(suite_attrs, :id)
+          )
+
+        candidates =
+          Enum.map(candidates_attrs, fn attrs ->
+            Models.MutationCandidate.new(
+              claim_id: claim_id,
+              target_id: target.id,
+              parent_candidate_id: Keyword.get(attrs, :parent_candidate_id, ""),
+              summary: Keyword.fetch!(attrs, :summary),
+              content: Keyword.fetch!(attrs, :content),
+              source_type: Keyword.get(attrs, :source_type, "manual"),
+              source_ref: Keyword.get(attrs, :source_ref, ""),
+              source_path: Keyword.get(attrs, :source_path, ""),
+              review_status: Keyword.get(attrs, :review_status, :pending),
+              review_notes: Keyword.get(attrs, :review_notes, ""),
+              artifact_paths: Keyword.get(attrs, :artifact_paths, []),
+              metadata: Keyword.get(attrs, :metadata, %{}),
+              id: Keyword.get(attrs, :id)
+            )
+          end)
+
+        case check_new_ids(state, target, suite, candidates) do
+          :ok ->
+            new_state =
+              state
+              |> put_in([:targets, target.id], target)
+              |> put_in([:eval_suites, suite.id], suite)
+              |> then(fn st ->
+                Enum.reduce(candidates, st, fn c, acc ->
+                  put_in(acc, [:mutation_candidates, c.id], c)
+                end)
+              end)
+              |> then(fn st ->
+                c = Map.get(st.claims, claim_id)
+
+                c = %{
+                  c
+                  | target_ids: [target.id | c.target_ids],
+                    eval_suite_ids: [suite.id | c.eval_suite_ids],
+                    mutation_candidate_ids:
+                      Enum.map(candidates, & &1.id) ++ c.mutation_candidate_ids
+                }
+
+                %{st | claims: Map.put(st.claims, claim_id, c)}
+              end)
+              |> persist([claim_id])
+
+            {:reply, {:ok, %{target: target, eval_suite: suite, candidates: candidates}},
+             new_state}
+
+          {:error, _} = error ->
+            {:reply, error, state}
+        end
+      rescue
+        e -> {:reply, {:error, {:invalid_experiment, e}}, state}
+      end
     else
       {:error, _} = error -> {:reply, error, state}
     end
@@ -2893,6 +3020,61 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   end
 
   defp evidence_age_days(_), do: 0.0
+
+  # Item 17 helpers: spec validation for register_experiment/2. All of
+  # these run BEFORE any mutation, which is what makes the registration
+  # atomic from the caller's point of view.
+  defp spec_section(spec, key) do
+    case Keyword.get(spec, key) do
+      attrs when is_list(attrs) -> {:ok, attrs}
+      _ -> {:error, {:missing_or_invalid_section, key}}
+    end
+  end
+
+  defp spec_candidates(spec) do
+    case Keyword.get(spec, :candidates, []) do
+      list when is_list(list) -> {:ok, list}
+      _ -> {:error, {:missing_or_invalid_section, :candidates}}
+    end
+  end
+
+  defp require_keys(attrs, keys) do
+    case Enum.find(keys, fn k -> not Keyword.has_key?(attrs, k) end) do
+      nil -> :ok
+      missing -> {:error, {:missing_required_key, missing}}
+    end
+  end
+
+  defp validate_candidate_attrs(candidates_attrs) do
+    Enum.reduce_while(candidates_attrs, :ok, fn attrs, :ok ->
+      if is_list(attrs) do
+        case require_keys(attrs, [:summary, :content]) do
+          :ok -> {:cont, :ok}
+          {:error, _} = error -> {:halt, error}
+        end
+      else
+        {:halt, {:error, :invalid_candidate}}
+      end
+    end)
+  end
+
+  defp check_new_ids(state, target, suite, candidates) do
+    cond do
+      Map.has_key?(state.targets, target.id) ->
+        {:error, {:duplicate_id, target.id}}
+
+      Map.has_key?(state.eval_suites, suite.id) ->
+        {:error, {:duplicate_id, suite.id}}
+
+      Enum.any?(candidates, &Map.has_key?(state.mutation_candidates, &1.id)) ->
+        {:error,
+         {:duplicate_id,
+          Enum.find(candidates, &Map.has_key?(state.mutation_candidates, &1.id)).id}}
+
+      true ->
+        :ok
+    end
+  end
 
   # Helper functions for fetching entities
   defp fetch_claim(state, claim_id) do
