@@ -276,23 +276,39 @@ defmodule Vaos.Ledger.Experiment.Scorer do
     :ok
   end
 
+  # The cache table is owned by whichever process created it; if
+  # that owner exits, the table can vanish between the whereis check
+  # and the access. All cache access is therefore best-effort: a
+  # disappearing table degrades to a miss / dropped write, never a
+  # crash (item 11 race-safety).
   defp get_from_cache(key) do
     case :ets.whereis(:scorer_cache) do
       :undefined ->
         :miss
 
       _table ->
-        case :ets.lookup(:scorer_cache, key) do
-          [{^key, score}] -> {:ok, score}
-          [] -> :miss
+        try do
+          case :ets.lookup(:scorer_cache, key) do
+            [{^key, score}] -> {:ok, score}
+            [] -> :miss
+          end
+        rescue
+          ArgumentError -> :miss
         end
     end
   end
 
   defp put_in_cache(key, score) do
     case :ets.whereis(:scorer_cache) do
-      :undefined -> :ok
-      _table -> :ets.insert(:scorer_cache, {key, score})
+      :undefined ->
+        :ok
+
+      _table ->
+        try do
+          :ets.insert(:scorer_cache, {key, score})
+        rescue
+          ArgumentError -> :ok
+        end
     end
   end
 end
