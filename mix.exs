@@ -23,6 +23,7 @@ defmodule VaosLedger.MixProject do
   defp deps do
     [
       {:jason, "~> 1.4"},
+      {:exqlite, "~> 0.22"},
       {:req, "~> 0.5"},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false}
     ]

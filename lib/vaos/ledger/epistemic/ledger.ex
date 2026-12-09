@@ -1,7 +1,15 @@
 defmodule Vaos.Ledger.Epistemic.Ledger do
   @moduledoc """
-  GenServer-based epistemic ledger with JSON persistence.
+  GenServer-based epistemic ledger with persistent storage.
   Persistent claim/evidence graph for automated research workflows.
+
+  Storage (item 27): the `:path` extension selects the store --
+  `.db`/`.sqlite` paths use `Vaos.Ledger.Epistemic.SqliteStore`
+  (Exqlite, WAL, synchronous=FULL, relational entity tables plus an
+  append-only `belief_events` log written in the same transaction
+  as each save); every other path uses the JSON file store with
+  the fsync protocol (item 15) and snapshot generations (item 21).
+  JSON remains the default.
 
   Port of AIEQ-Core EpistemicLedger.
 
@@ -46,6 +54,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   require Logger
 
   alias Vaos.Ledger.Epistemic.Models
+  alias Vaos.Ledger.Epistemic.SqliteStore
 
   @schema_version 7
 
@@ -1857,7 +1866,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   # to the host (items 6/7) instead of silently starting from empty state.
   defp load_or_init(path) do
     if File.exists?(path) do
-      case load_from_file(path) do
+      case load_from_store(path) do
         {:ok, state} ->
           {:ok, state}
 
@@ -1905,13 +1914,26 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     }
   end
 
-  defp load_from_file(path) do
-    with {:ok, contents} <- File.read(path),
-         {:ok, payload} <- decode_payload(contents),
+  # Item 27: the payload source depends on the store selected by the
+  # path's extension -- SQLite for .db/.sqlite, the JSON file
+  # otherwise. Everything after the payload (schema check, shape
+  # validation, state building) is shared by both stores.
+  defp load_from_store(path) do
+    with {:ok, payload} <- fetch_payload(path),
          :ok <- check_schema_version(payload),
          :ok <- validate_payload_shape(payload),
          {:ok, state} <- build_state(path, payload) do
       {:ok, state}
+    end
+  end
+
+  defp fetch_payload(path) do
+    if SqliteStore.sqlite_path?(path) do
+      SqliteStore.load(path)
+    else
+      with {:ok, contents} <- File.read(path) do
+        decode_payload(contents)
+      end
     end
   end
 
@@ -2139,7 +2161,11 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         |> Enum.map(&Models.serialize_struct/1)
     }
 
-    durable_write!(state.path, Jason.encode!(payload, pretty: true) <> "\n")
+    if SqliteStore.sqlite_path?(state.path) do
+      :ok = SqliteStore.save(state.path, payload)
+    else
+      durable_write!(state.path, Jason.encode!(payload, pretty: true) <> "\n")
+    end
 
     state
   end
