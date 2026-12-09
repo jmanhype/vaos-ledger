@@ -30,7 +30,8 @@ defmodule Vaos.Ledger.Research.Pipeline do
 
   @type llm_fn :: (String.t() -> {:ok, String.t()} | {:error, term()})
   @type http_fn :: (String.t(), keyword() -> {:ok, map()} | {:error, term()})
-  @type code_fn :: (String.t(), keyword() -> {:ok, %{stdout: String.t(), stderr: String.t()}} | {:error, term()})
+  @type code_fn :: (String.t(), keyword() ->
+                      {:ok, %{stdout: String.t(), stderr: String.t()}} | {:error, term()})
 
   @type validate_fn :: (map(), float() -> float())
 
@@ -87,18 +88,24 @@ defmodule Vaos.Ledger.Research.Pipeline do
     - :code_fn - callback for code execution (needed for experiments)
     - :validate_fn - adversarial callback (result, score -> adjusted_score) for red-teaming scores
     - :max_iterations - max pipeline iterations (default: 10)
-    - :target_score - score threshold to stop early (default: 0.8)
+    - :target_score - early-stop threshold (default: 0.8). After each pass the
+      pipeline computes a quality score (see quality_score/1) and stops when
+      it reaches this value. Pass nil to disable the early stop. NOTE: the
+      pipeline computes no semantic quality score; the score is the fraction
+      of paper sections with non-empty content (see quality_score/1).
     - :work_dir - directory for experiment artifacts
   """
   @spec run(keyword()) :: {:ok, pipeline_state()} | {:error, term()}
   def run(opts \\ []) do
     ledger = Keyword.fetch!(opts, :ledger)
     llm_fn = Keyword.fetch!(opts, :llm_fn)
+
     input =
       case Keyword.fetch(opts, :input) do
         {:ok, value} -> value
         :error -> raise ArgumentError, "Pipeline.run requires :input keyword argument"
       end
+
     max_iterations = Keyword.get(opts, :max_iterations, @default_opts[:max_iterations])
     target_score = Keyword.get(opts, :target_score, @default_opts[:target_score])
 
@@ -364,10 +371,11 @@ defmodule Vaos.Ledger.Research.Pipeline do
           {:ok, result} ->
             elapsed_seconds = (System.monotonic_time(:millisecond) - start_time) / 1000.0
 
-            grounded = Grounding.from_execution(result,
-              runtime_seconds: elapsed_seconds,
-              code: stripped_code
-            )
+            grounded =
+              Grounding.from_execution(result,
+                runtime_seconds: elapsed_seconds,
+                code: stripped_code
+              )
 
             # Layer 1: Deterministic cheat detection (free, no LLM)
             grounded =
@@ -477,21 +485,49 @@ defmodule Vaos.Ledger.Research.Pipeline do
     end
   end
 
-  defp exceeds_score?(_state, nil), do: false
-  defp exceeds_score?(state, _target_score) do
-    case state.research.paper do
-      nil -> false
-      %Vaos.Ledger.Research.Paper{} = paper ->
-        # Paper is complete when all major sections have content
-        paper.title != nil and paper.abstract != nil and
-          paper.introduction != nil and paper.methods != nil and
-          paper.results != nil and paper.conclusions != nil
+  @paper_sections [:title, :abstract, :introduction, :methods, :results, :conclusions, :keywords]
+
+  @doc """
+  Quality score for a pipeline state, in [0.0, 1.0].
+
+  Decision (item #10): the pipeline computes no semantic/LLM quality score
+  per iteration — the only per-iteration quality signal the code actually
+  produces is the synthesized paper. The score is therefore defined honestly
+  as paper completeness: the fraction of the paper's sections holding
+  non-empty content. A state with no paper scores 0.0; a fully populated
+  paper scores 1.0. run/1's :target_score early stop compares against it.
+  """
+  @spec quality_score(map()) :: float()
+  def quality_score(state) do
+    paper = get_in(state, [Access.key(:research), Access.key(:paper)])
+
+    case paper do
+      nil ->
+        0.0
+
       paper when is_map(paper) ->
-        # Fallback for plain map papers
-        Map.get(paper, :title) != nil and Map.get(paper, :abstract) != nil
-      _ -> false
+        filled =
+          Enum.count(@paper_sections, fn section ->
+            case Map.get(paper, section) do
+              value when is_binary(value) -> String.trim(value) != ""
+              _ -> false
+            end
+          end)
+
+        filled / length(@paper_sections)
+
+      _ ->
+        0.0
     end
   end
+
+  defp exceeds_score?(_state, nil), do: false
+
+  defp exceeds_score?(state, target_score) when is_number(target_score) do
+    quality_score(state) >= target_score
+  end
+
+  defp exceeds_score?(_state, _target_score), do: false
 
   defp run_stage_idea(state, description, llm_fn) do
     Logger.info("Pipeline stage: idea generation")
