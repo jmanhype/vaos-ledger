@@ -17,7 +17,8 @@ defmodule Vaos.Ledger.Epistemic.Policy do
   It must NOT be called from within the Ledger GenServer process itself,
   or it will deadlock. Always call from an external process.
   """
-  @spec rank_actions(GenServer.server(), list(option())) :: list(Vaos.Ledger.Epistemic.Models.ActionProposal.t())
+  @spec rank_actions(GenServer.server(), list(option())) ::
+          list(Vaos.Ledger.Epistemic.Models.ActionProposal.t())
   def rank_actions(ledger, opts \\ []) do
     limit = Keyword.get(opts, :limit, 10)
 
@@ -39,7 +40,10 @@ defmodule Vaos.Ledger.Epistemic.Policy do
   end
 
   defp build_proposals_for_claim(claim, metrics, _ledger) do
-    uncertainty = metrics["uncertainty"] || 0.5
+    # Item 2: uncertainty was split into ignorance (evidence mass) and
+    # disagreement (support/contra balance); Policy consumes the split.
+    ignorance = metrics["ignorance"] || 1.0
+    disagreement = metrics["disagreement"] || 0.0
     attack_pressure = metrics["open_attack_load"] || 0.0
     support_signal = Models.clamp(metrics["support_score"] || 0.0)
     contradict_signal = Models.clamp(metrics["contradict_score"] || 0.0)
@@ -53,7 +57,8 @@ defmodule Vaos.Ledger.Epistemic.Policy do
     # Run experiment proposal
     experiment_score =
       Models.clamp(
-        0.40 * uncertainty +
+        0.20 * ignorance +
+          0.20 * disagreement +
           0.25 * claim.novelty +
           0.20 * claim.falsifiability +
           0.15 * attack_pressure +
@@ -82,7 +87,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
         assumption_score =
           Models.clamp(
             0.50 * metrics["highest_risk_assumption_risk"] +
-              0.25 * uncertainty +
+              0.25 * disagreement +
               0.15 * claim.novelty +
               0.10 * attack_pressure +
               0.14 * series_failure_pressure +
@@ -112,7 +117,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
         attack_score =
           Models.clamp(
             0.55 * attack_pressure +
-              0.20 * uncertainty +
+              0.20 * disagreement +
               0.15 * claim.falsifiability +
               0.10 * claim.novelty
           )
@@ -141,7 +146,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
           Models.clamp(
             0.40 * abs(support_signal - contradict_signal) +
               0.25 * claim.novelty +
-              0.20 * uncertainty +
+              0.20 * ignorance +
               0.15 * claim.falsifiability +
               0.08 * series_failure_pressure +
               if(series_plateau, do: 0.10, else: 0.0)
@@ -172,7 +177,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
             0.45 * support_signal +
               0.25 * claim.novelty +
               0.20 * claim.falsifiability +
-              0.10 * uncertainty +
+              0.10 * ignorance +
               0.12 * series_momentum -
               0.10 * series_failure_pressure
           )
