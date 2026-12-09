@@ -54,6 +54,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   require Logger
 
   alias Vaos.Ledger.Epistemic.Models
+  alias Vaos.Ledger.Epistemic.RevisionGraph
   alias Vaos.Ledger.Epistemic.SqliteStore
 
   @schema_version 7
@@ -453,6 +454,49 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   """
   def claim_metrics(claim_id, server \\ __MODULE__) do
     GenServer.call(server, {:claim_metrics, claim_id})
+  end
+
+  @doc """
+  The dense claim×evidence label matrix (item 30), recomputed from
+  the full entity set on every call — refreshed by replay, never
+  patched incrementally. See `Vaos.Ledger.Epistemic.RevisionGraph`.
+  """
+  @spec label_matrix(GenServer.server()) :: map()
+  def label_matrix(server \\ __MODULE__) do
+    GenServer.call(server, :label_matrix)
+  end
+
+  @doc """
+  Revision edges (item 30): per claim, the replayed history of what
+  each revision fixed and what it broke. See
+  `Vaos.Ledger.Epistemic.RevisionGraph.revision_edges/1`.
+  """
+  @spec revision_edges(GenServer.server()) :: [RevisionGraph.revision_edge()]
+  def revision_edges(server \\ __MODULE__) do
+    GenServer.call(server, :revision_edges)
+  end
+
+  @doc """
+  The computed open-directions register (item 30): unresolved
+  directions per claim (open attacks, high disagreement, missing
+  counterevidence, …), exposed for consumers such as
+  `Vaos.Ledger.Epistemic.Policy` (its `open_directions: true` option).
+  """
+  @spec open_directions(GenServer.server()) :: [RevisionGraph.direction()]
+  def open_directions(server \\ __MODULE__) do
+    GenServer.call(server, :open_directions)
+  end
+
+  @doc """
+  The item 31 consistency pass for one claim: `:ok` if the claim may
+  settle to `:supported`, `{:blocked, reasons}` if a full-ledger
+  consistency check fails, `{:error, :not_found}` for unknown claims.
+  The same pass gates the status derivation in the refresh path.
+  """
+  @spec consistency_pass(binary(), GenServer.server()) ::
+          :ok | {:blocked, [RevisionGraph.block_reason()]} | {:error, :not_found}
+  def consistency_pass(claim_id, server \\ __MODULE__) do
+    GenServer.call(server, {:consistency_pass, claim_id})
   end
 
   # Server Callbacks
@@ -1855,6 +1899,25 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   end
 
   @impl true
+  def handle_call(:label_matrix, _from, state) do
+    {:reply, RevisionGraph.label_matrix(state), state}
+  end
+
+  @impl true
+  def handle_call(:revision_edges, _from, state) do
+    {:reply, RevisionGraph.revision_edges(state), state}
+  end
+
+  @impl true
+  def handle_call(:open_directions, _from, state) do
+    {:reply, RevisionGraph.open_directions(state), state}
+  end
+
+  @impl true
+  def handle_call({:consistency_pass, claim_id}, _from, state) do
+    {:reply, RevisionGraph.consistency_pass(state, claim_id), state}
+  end
+
   def handle_call({:claim_metrics, claim_id}, _from, state) do
     metrics = do_claim_metrics(state, claim_id)
     {:reply, metrics, state}
@@ -2685,7 +2748,9 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     else
       updated_status =
         if claim.status != :archived do
-          derive_status(claim, metrics)
+          claim
+          |> derive_status(metrics)
+          |> apply_settle_gate(state, claim, metrics)
         else
           claim.status
         end
@@ -3044,6 +3109,32 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       }
     end
   end
+
+  # Item 31: the self-verification gate. A claim may only *settle*
+  # to :supported when a full-ledger consistency pass succeeds
+  # (RevisionGraph.consistency_pass/2: no live contradiction in the
+  # claim's label-matrix row, no open attack, not :out in the Dung
+  # grounded view, confidence in bounds). The raw metrics rule in
+  # derive_status/2 tolerates a dominated contradiction and a small
+  # open-attack load; the gate does not. A blocked settle falls back
+  # to the same non-settled status derive_status/2 would have chosen
+  # had the settle branch not fired: :contested when a contradiction
+  # or an open attack is present, otherwise :active.
+  defp apply_settle_gate(:supported, state, claim, metrics) do
+    case RevisionGraph.consistency_pass(state, claim.id) do
+      :ok ->
+        :supported
+
+      {:blocked, _reasons} ->
+        if metrics["contradict_score"] > 0 or metrics["open_attack_count"] > 0 do
+          :contested
+        else
+          :active
+        end
+    end
+  end
+
+  defp apply_settle_gate(status, _state, _claim, _metrics), do: status
 
   defp derive_status(_claim, metrics) do
     contradict_score = Map.get(metrics, "contradict_score", 0.0)

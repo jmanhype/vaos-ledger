@@ -11,6 +11,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
   @type option ::
           {:limit, pos_integer()}
           | {:eig_models, map()}
+          | {:open_directions, boolean()}
 
   @doc """
   Rank actions by expected information gain.
@@ -31,6 +32,14 @@ defmodule Vaos.Ledger.Epistemic.Policy do
       EIG (`EIG / prior_entropy`, in [0, 1]) computed by
       `Vaos.Ledger.Epistemic.EIG` instead of the heuristic feature
       blend. Without a model, the heuristic is used unchanged.
+    * `:open_directions` — (item 30) when `true`, Policy consumes the
+      ledger's computed open-directions register
+      (`Vaos.Ledger.Epistemic.RevisionGraph.open_directions/1`, via
+      `Ledger.open_directions/1`): each open direction on a claim
+      adds 0.05 (capped at 0.20) to that claim's `run_experiment`
+      proposal score, and the direction kinds are named in the
+      proposal's reason. Default `false`: scores and reasons are
+      exactly the pre-item-30 heuristic.
   """
   @spec rank_actions(GenServer.server(), list(option())) ::
           list(Vaos.Ledger.Epistemic.Models.ActionProposal.t())
@@ -41,6 +50,15 @@ defmodule Vaos.Ledger.Epistemic.Policy do
 
     claims = GenServer.call(ledger, :list_claims, 5_000)
 
+    directions_by_claim =
+      if Keyword.get(opts, :open_directions, false) do
+        ledger
+        |> GenServer.call(:open_directions, 5_000)
+        |> Enum.group_by(& &1.claim_id)
+      else
+        %{}
+      end
+
     proposals =
       Enum.flat_map(claims, fn claim ->
         if claim.status == :archived do
@@ -49,7 +67,11 @@ defmodule Vaos.Ledger.Epistemic.Policy do
           metrics = GenServer.call(ledger, {:claim_metrics, claim.id}, 5_000)
 
           claim
-          |> build_proposals_for_claim(metrics, ledger)
+          |> build_proposals_for_claim(
+            metrics,
+            ledger,
+            Map.get(directions_by_claim, claim.id, [])
+          )
           |> apply_eig_models(claim, eig_models)
         end
       end)
@@ -80,7 +102,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
     :ok
   end
 
-  defp build_proposals_for_claim(claim, metrics, _ledger) do
+  defp build_proposals_for_claim(claim, metrics, _ledger, directions \\ []) do
     # Item 2: uncertainty was split into ignorance (evidence mass) and
     # disagreement (support/contra balance); Policy consumes the split.
     ignorance = metrics["ignorance"] || 1.0
@@ -108,6 +130,26 @@ defmodule Vaos.Ledger.Epistemic.Policy do
           0.08 * series_momentum
       )
 
+    # Item 30: the open-directions register feeds the experiment
+    # proposal when the caller opted in — each unresolved direction
+    # is a concrete reason an experiment on this claim is valuable.
+    direction_boost = min(0.05 * length(directions), 0.20)
+    experiment_score = Models.clamp(experiment_score + direction_boost)
+
+    direction_note =
+      case directions do
+        [] ->
+          ""
+
+        _ ->
+          " Open directions: " <>
+            (directions
+             |> Enum.map(& &1.kind)
+             |> Enum.uniq()
+             |> Enum.map_join(", ", &Atom.to_string/1)) <>
+            "."
+      end
+
     experiment_proposal =
       Models.ActionProposal.new(
         claim_id: claim.id,
@@ -117,7 +159,7 @@ defmodule Vaos.Ledger.Epistemic.Policy do
         priority: priority(experiment_score),
         reason:
           "Novel claim remains unresolved; a bounded experiment should move " <>
-            "belief faster than more debate."
+            "belief faster than more debate." <> direction_note
       )
 
     proposals = [experiment_proposal | proposals]
