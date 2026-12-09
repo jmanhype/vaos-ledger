@@ -108,20 +108,24 @@ defmodule Vaos.Ledger.Experiment.LoopVerdictTest do
   alias Vaos.Ledger.Experiment.Loop
   alias Vaos.Ledger.Epistemic.Ledger
 
-  setup do
-    for mod <- [Loop, Ledger] do
+  defp stop_safely(mod) do
+    try do
       if pid = GenServer.whereis(mod), do: GenServer.stop(pid)
+    catch
+      :exit, _ -> :ok
     end
+  end
 
+  setup do
+    stop_safely(Loop)
+    stop_safely(Ledger)
     :timer.sleep(20)
     path = Path.join(System.tmp_dir!(), "loop_verdict_#{:rand.uniform(999_999)}.json")
     {:ok, _} = Ledger.start_link(path: path)
 
     on_exit(fn ->
-      for mod <- [Loop, Ledger] do
-        if pid = GenServer.whereis(mod), do: GenServer.stop(pid)
-      end
-
+      stop_safely(Loop)
+      stop_safely(Ledger)
       File.rm(path)
     end)
 
