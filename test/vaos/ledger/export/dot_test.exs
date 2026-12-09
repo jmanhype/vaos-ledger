@@ -57,6 +57,7 @@ defmodule Vaos.Ledger.Export.DotTest do
   test "export/1 returns a digraph naming every entity as a node" do
     dot = Dot.export(graph())
     assert dot =~ "digraph"
+
     for id <- ["claim_a", "claim_b", "ev_sup", "ev_con", "atk_1", "assum_1"] do
       assert dot =~ ~s("#{id}")
     end
