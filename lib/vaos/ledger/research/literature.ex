@@ -40,12 +40,14 @@ defmodule Vaos.Ledger.Research.Literature do
     headers = if api_key, do: [{"x-api-key", api_key}], else: []
 
     params = [query: query, limit: limit, fields: @ss_fields]
-    params = if publication_types do
-      # SS API accepts publicationTypes filter e.g. "Review,MetaAnalysis"
-      params ++ [publicationTypes: publication_types]
-    else
-      params
-    end
+
+    params =
+      if publication_types do
+        # SS API accepts publicationTypes filter e.g. "Review,MetaAnalysis"
+        params ++ [publicationTypes: publication_types]
+      else
+        params
+      end
 
     case http_fn.(@semantic_scholar_url,
            params: params,
@@ -77,15 +79,21 @@ defmodule Vaos.Ledger.Research.Literature do
   def search_openalex(query, http_fn, opts \\ []) do
     limit = Keyword.get(opts, :limit, 20)
     type_filter = Keyword.get(opts, :type, nil)
+    floor_years_ago = Keyword.get(opts, :floor_years_ago, 15)
+    floor_year = current_year(opts) - floor_years_ago
 
-    # Build filter string — always require abstract and recent date
-    base_filter = "has_abstract:true,from_publication_date:2010-01-01"
-    filter = if type_filter do
-      # OA accepts type filter e.g. "type:review"
-      "#{base_filter},type:#{type_filter}"
-    else
-      base_filter
-    end
+    # Build filter string — always require abstract and recent date.
+    # The floor is relative to the current year (item #13); previously it was
+    # hardcoded to 2010, drifting staler every year.
+    base_filter = "has_abstract:true,from_publication_date:#{floor_year}-01-01"
+
+    filter =
+      if type_filter do
+        # OA accepts type filter e.g. "type:review"
+        "#{base_filter},type:#{type_filter}"
+      else
+        base_filter
+      end
 
     case http_fn.(@openalex_url,
            params: [
@@ -124,9 +132,19 @@ defmodule Vaos.Ledger.Research.Literature do
   @doc """
   Rank papers by relevance to the given context terms.
   Uses term overlap scoring similar to denario_ex's literature workflow.
+
+  Recency bonuses are computed relative to the current year (item #13;
+  previously the thresholds were hardcoded to 2020/2015):
+
+    - :recent_years - papers published within this many years of the current
+      year earn the full bonus (default: 5)
+    - :semi_recent_years - papers within this many years earn a half bonus
+      (default: 10)
+    - :current_year - override for the reference year
+      (default: the current calendar year)
   """
-  @spec rank_papers([paper()], String.t()) :: [paper()]
-  def rank_papers(papers, context_text) do
+  @spec rank_papers([paper()], String.t(), keyword()) :: [paper()]
+  def rank_papers(papers, context_text, opts \\ []) do
     context_terms = tokenize(context_text)
 
     Enum.sort_by(
@@ -137,7 +155,7 @@ defmodule Vaos.Ledger.Research.Literature do
 
         title_overlap = MapSet.intersection(context_terms, title_terms) |> MapSet.size()
         abstract_overlap = MapSet.intersection(context_terms, abstract_terms) |> MapSet.size()
-        year_bonus = year_bonus(paper.year)
+        year_bonus = year_bonus(paper.year, opts)
         citation_bonus = :math.log10((paper.citation_count || 0) + 1)
 
         title_overlap * 3.0 + abstract_overlap + year_bonus + citation_bonus
@@ -231,8 +249,21 @@ defmodule Vaos.Ledger.Research.Literature do
     |> MapSet.new()
   end
 
-  defp year_bonus(nil), do: 0.0
-  defp year_bonus(year) when year >= 2020, do: 2.0
-  defp year_bonus(year) when year >= 2015, do: 1.0
-  defp year_bonus(_year), do: 0.0
+  defp current_year(opts), do: Keyword.get(opts, :current_year, Date.utc_today().year)
+
+  defp year_bonus(nil, _opts), do: 0.0
+
+  defp year_bonus(year, opts) when is_integer(year) do
+    age = current_year(opts) - year
+    recent_years = Keyword.get(opts, :recent_years, 5)
+    semi_recent_years = Keyword.get(opts, :semi_recent_years, 10)
+
+    cond do
+      age <= recent_years -> 2.0
+      age <= semi_recent_years -> 1.0
+      true -> 0.0
+    end
+  end
+
+  defp year_bonus(_year, _opts), do: 0.0
 end

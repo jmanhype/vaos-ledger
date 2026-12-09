@@ -284,7 +284,7 @@ defmodule Vaos.Ledger.Research.Pipeline do
 
     case Literature.search(query, http_fn, opts) do
       {:ok, papers} ->
-        ranked = Literature.rank_papers(papers, idea)
+        ranked = Literature.rank_papers(papers, idea, opts)
         top = Enum.take(ranked, 10)
 
         summary =
