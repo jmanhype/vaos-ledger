@@ -8,9 +8,10 @@ defmodule VaosLedger.Application do
   @impl true
   def start(_type, _args) do
     children =
-      if Mix.env() == :test do
-        # In test mode, don't auto-start the Ledger GenServer.
-        # Each test module starts its own instance.
+      if Application.get_env(:vaos_ledger, :skip_ledger_start, false) do
+        # Configured off (config/config.exs sets this in test, so each
+        # test module can start its own ledger instance). Hosts may set
+        # it in any environment.
         []
       else
         ledger_path = Application.get_env(:vaos_ledger, :ledger_path, "ledger.json")

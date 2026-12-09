@@ -2,7 +2,7 @@
 
 Epistemic governance framework for AI agents. Claims, evidence, and attacks tracked in a GenServer with JSON persistence. Expected Information Gain (EIG) policy ranks actions by how much they reduce uncertainty. Experiment loop iterates candidates to convergence. Research pipeline generates ideas, methods, literature reviews, and papers. All external intelligence (LLM calls, HTTP requests, code execution) injected via callbacks.
 
-19 modules, 7,631 lines of Elixir, 241 tests, 2 runtime dependencies (`jason`, `req`).
+29 source files, 11,211 lines of Elixir, 416 tests, 2 runtime dependencies (`jason`, `exqlite`).
 
 Part of the [VAOS](https://vaos.sh) agent infrastructure. The host application provides the LLM, the HTTP client, and the code sandbox. This library provides the epistemic structure.
 
@@ -10,8 +10,8 @@ Part of the [VAOS](https://vaos.sh) agent infrastructure. The host application p
 |---|---|
 | **Elixir** | >= 1.17 |
 | **OTP** | >= 27 |
-| **Tests** | 241, 0 failures |
-| **Runtime deps** | 2 (`jason`, `req`) |
+| **Tests** | 416, 0 failures |
+| **Runtime deps** | 2 (`jason`, `exqlite`) |
 | **License** | MIT |
 
 ## Table of Contents
@@ -37,9 +37,9 @@ Five subsystems, each in its own namespace:
 
 | Subsystem | Modules | Purpose |
 |-----------|---------|---------|
-| **Epistemic Core** | `ledger.ex` (2,852 lines), `models.ex`, `policy.ex`, `controller.ex`, `grounding.ex` | Claims, evidence, attacks, EIG scoring, decision making, execution grounding |
+| **Epistemic Core** | `ledger.ex` (3,417 lines), `models.ex`, `policy.ex`, `controller.ex`, `grounding.ex` | Claims, evidence, attacks, EIG scoring, decision making, execution grounding |
 | **Experiment Loop** | `loop.ex`, `scorer.ex`, `strategy.ex`, `verdict.ex` | Iterate mutation candidates against eval suites until convergence |
-| **Research Pipeline** | `pipeline.ex` (708 lines), `literature.ex`, `paper.ex`, `code_executor.ex` | Idea generation, literature search, method development, paper synthesis |
+| **Research Pipeline** | `pipeline.ex` (772 lines), `literature.ex`, `paper.ex`, `code_executor.ex` | Idea generation, literature search, method development, paper synthesis |
 | **ML Monitoring** | `referee.ex`, `runner.ex`, `crash_learner.ex` | Experiment execution, failure analysis, hyperparameter adaptation |
 | **Application** | `application.ex`, `vaos_ledger.ex`, `vaos/ledger.ex` | OTP supervision, public API facade |
 
@@ -130,7 +130,7 @@ All IDs are auto-generated UUIDs with type-prefixed strings. All timestamps are 
 
 ## Grounding
 
-`Vaos.Ledger.Epistemic.Grounding` (720 lines). Derives evidence parameters from physical execution traces rather than trusting LLM self-assessment.
+`Vaos.Ledger.Epistemic.Grounding` (759 lines). Derives evidence parameters from physical execution traces rather than trusting LLM self-assessment.
 
 The problem: an LLM that generates a hypothesis AND grades its own execution will always report high confidence. Grounding removes the LLM from the self-grading loop.
 
@@ -158,7 +158,7 @@ Security caveat per Rice's Theorem: no static analysis of a Turing-complete lang
 
 ## Research Pipeline
 
-5-stage pipeline in `research/pipeline.ex` (708 lines):
+5-stage pipeline in `research/pipeline.ex` (772 lines):
 
 ```
 Idea -> Method -> Literature -> Experiments -> Paper
@@ -176,7 +176,7 @@ Each stage takes the output of the previous stage plus an `llm_fn` callback:
 
 ## Design Decisions
 
-**Single GenServer + JSON file.** The Ledger is a single-writer append log. Writes are synchronous `File.write/3`. No concurrent write contention because there is only one process. Recovery is load-from-disk on start. Tradeoff: no distribution, no concurrent writes, file grows unbounded without external compaction. Adequate for single-agent workloads.
+**Single GenServer + file store.** The Ledger is a single-writer store. Each write is durable: the payload is written to a temporary file, fsync'd, renamed over the target, and the parent directory is sync'd (atomic replacement on POSIX). A SQLite store (WAL, synchronous FULL, with an append-only `belief_events` log) is selected by giving the store path a `.db`/`.sqlite` extension. No concurrent write contention because there is only one writer process. Recovery is load-from-disk on start; a corrupt file is quarantined and boot fails loudly rather than starting empty. Tradeoff: no distribution, no concurrent writes. Adequate for single-agent workloads.
 
 **EIG over random/FIFO action selection.** Random wastes compute on low-value actions. FIFO ignores evidence state changes. EIG directs agent effort toward the action most likely to reduce uncertainty. The weights are heuristic approximations, not optimal -- but they outperform random by directing counterevidence collection when evidence is imbalanced.
 
@@ -190,7 +190,7 @@ Each stage takes the output of the previous stage plus an `llm_fn` callback:
 
 - **Single-node JSON persistence** (`epistemic/ledger.ex`): no replication, no distributed consensus. The JSON file is the only copy. If the file is corrupted or the disk fails, all state is lost.
 - **Simplistic Scorer heuristic** (`experiment/scorer.ex`): evidence relevance scored by term overlap, not semantic similarity. A paper about "water memory" and a paper about "homeopathic dilutions" might not match even though they are directly related. Embedding-based similarity would improve this substantially.
-- **No claim graph visualization.** Attack/support relationships exist in the data model but there is no way to render them. A D3.js force-directed graph or Graphviz export would make the epistemic state legible.
+- **Claim graph rendering is export-only.** Attack/support relationships can be exported as a Graphviz DOT digraph (`Vaos.Ledger.Export.Dot`), as AIF (`Vaos.Ledger.Export.Aif`), or as W3C PROV-JSON (`Vaos.Ledger.Export.Prov`), but there is no built-in interactive visualization.
 - **Code execution needs external sandbox** (`research/code_executor.ex`): the `code_fn` callback receives arbitrary code strings. The host must sandbox execution (Docker, Firecracker, nsjail). The library has no sandboxing built in.
 - **Term-overlap ranking** (`research/literature.ex`): literature search results are ranked by keyword overlap, not semantic relevance. Related papers with different terminology are missed.
 - **Research pipeline speed**: 15-20 minutes per full pipeline run (idea through paper). Not suitable for real-time applications.
@@ -299,8 +299,7 @@ $ mix test
 ..........................................................................
 ..........................................................................
 .........................
-241 tests, 0 failures
-Finished in 16.9 seconds
+416 tests, 0 failures
 ```
 
 Tests run in ~17 seconds. The slow tests are in the experiment loop and research pipeline modules which exercise multi-stage workflows with mock callbacks.
@@ -318,8 +317,8 @@ vaos-ledger/
       ledger/
         epistemic/
           controller.ex                   # EIG-based action selection
-          grounding.ex                    # Execution trace grounding (720 lines)
-          ledger.ex                       # GenServer, JSON persistence (2,852 lines)
+          grounding.ex                    # Execution trace grounding (759 lines)
+          ledger.ex                       # GenServer, JSON/SQLite persistence (3,417 lines)
           models.ex                       # 17 struct types
           policy.ex                       # EIG scoring weights
         experiment/
@@ -335,9 +334,9 @@ vaos-ledger/
           code_executor.ex                # Sandboxed code execution + retry
           literature.ex                   # Semantic Scholar + OpenAlex
           paper.ex                        # Section synthesis
-          pipeline.ex                     # 5-stage idea-to-paper (708 lines)
+          pipeline.ex                     # 5-stage idea-to-paper (772 lines)
   test/
-    16 test files, 241 tests
+    43 test files, 416 tests
   mix.exs
 ```
 

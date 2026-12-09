@@ -25,13 +25,14 @@ defmodule Vaos.Ledger.ML.RunnerTest do
     test "runs experiment to completion with step budget" do
       experiment_fn = make_experiment_fn()
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_run_1",
-        experiment_fn: experiment_fn,
-        max_steps: 10,
-        max_seconds: 60,
-        checkpoint_interval: 5
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_run_1",
+          experiment_fn: experiment_fn,
+          max_steps: 10,
+          max_seconds: 60,
+          checkpoint_interval: 5
+        )
 
       :ok = Runner.run(pid)
 
@@ -50,12 +51,13 @@ defmodule Vaos.Ledger.ML.RunnerTest do
     test "rejects double run" do
       experiment_fn = make_experiment_fn(delay_ms: 50)
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_double",
-        experiment_fn: experiment_fn,
-        max_steps: 100,
-        max_seconds: 60
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_double",
+          experiment_fn: experiment_fn,
+          max_steps: 100,
+          max_seconds: 60
+        )
 
       :ok = Runner.run(pid)
       assert {:error, :already_running} = Runner.run(pid)
@@ -68,13 +70,14 @@ defmodule Vaos.Ledger.ML.RunnerTest do
     test "tracks metrics history" do
       experiment_fn = make_experiment_fn()
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_metrics",
-        experiment_fn: experiment_fn,
-        max_steps: 5,
-        max_seconds: 60,
-        checkpoint_interval: 2
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_metrics",
+          experiment_fn: experiment_fn,
+          max_steps: 5,
+          max_seconds: 60,
+          checkpoint_interval: 2
+        )
 
       :ok = Runner.run(pid)
       :timer.sleep(200)
@@ -91,12 +94,13 @@ defmodule Vaos.Ledger.ML.RunnerTest do
     test "stops after max_steps" do
       experiment_fn = make_experiment_fn()
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_step_budget",
-        experiment_fn: experiment_fn,
-        max_steps: 7,
-        max_seconds: 60
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_step_budget",
+          experiment_fn: experiment_fn,
+          max_steps: 7,
+          max_seconds: 60
+        )
 
       :ok = Runner.run(pid)
       :timer.sleep(200)
@@ -112,12 +116,14 @@ defmodule Vaos.Ledger.ML.RunnerTest do
       # Each step takes 50ms, budget is 0 seconds (immediately exceeded on next check)
       experiment_fn = make_experiment_fn(delay_ms: 50)
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_time_budget",
-        experiment_fn: experiment_fn,
-        max_steps: 10000,
-        max_seconds: 0  # immediate timeout
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_time_budget",
+          experiment_fn: experiment_fn,
+          max_steps: 10000,
+          # immediate timeout
+          max_seconds: 0
+        )
 
       :ok = Runner.run(pid)
       # Wait for the time check to fire (1s interval + some buffer)
@@ -134,12 +140,13 @@ defmodule Vaos.Ledger.ML.RunnerTest do
     test "handles experiment function error" do
       experiment_fn = make_experiment_fn(fail_at: 3)
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_crash",
-        experiment_fn: experiment_fn,
-        max_steps: 10,
-        max_seconds: 60
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_crash",
+          experiment_fn: experiment_fn,
+          max_steps: 10,
+          max_seconds: 60
+        )
 
       :ok = Runner.run(pid)
       :timer.sleep(200)
@@ -156,13 +163,14 @@ defmodule Vaos.Ledger.ML.RunnerTest do
     test "saves checkpoint at interval" do
       experiment_fn = make_experiment_fn()
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_checkpoint",
-        experiment_fn: experiment_fn,
-        max_steps: 15,
-        max_seconds: 60,
-        checkpoint_interval: 5
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_checkpoint",
+          experiment_fn: experiment_fn,
+          max_steps: 15,
+          max_seconds: 60,
+          checkpoint_interval: 5
+        )
 
       :ok = Runner.run(pid)
       :timer.sleep(300)
@@ -186,13 +194,14 @@ defmodule Vaos.Ledger.ML.RunnerTest do
         trial_id: "test_resume"
       }
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_resume",
-        experiment_fn: experiment_fn,
-        max_steps: 10,
-        max_seconds: 60,
-        checkpoint_interval: 3
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_resume",
+          experiment_fn: experiment_fn,
+          max_steps: 10,
+          max_seconds: 60,
+          checkpoint_interval: 3
+        )
 
       :ok = Runner.resume(pid, checkpoint)
       :timer.sleep(300)
@@ -210,13 +219,14 @@ defmodule Vaos.Ledger.ML.RunnerTest do
       referee = self()
       experiment_fn = make_experiment_fn()
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_referee",
-        experiment_fn: experiment_fn,
-        max_steps: 3,
-        max_seconds: 60,
-        referee_pid: referee
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_referee",
+          experiment_fn: experiment_fn,
+          max_steps: 3,
+          max_seconds: 60,
+          referee_pid: referee
+        )
 
       :ok = Runner.run(pid)
       :timer.sleep(200)
@@ -237,13 +247,14 @@ defmodule Vaos.Ledger.ML.RunnerTest do
       referee = self()
       experiment_fn = make_experiment_fn(fail_at: 1)
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_crash_notify",
-        experiment_fn: experiment_fn,
-        max_steps: 10,
-        max_seconds: 60,
-        referee_pid: referee
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_crash_notify",
+          experiment_fn: experiment_fn,
+          max_steps: 10,
+          max_seconds: 60,
+          referee_pid: referee
+        )
 
       :ok = Runner.run(pid)
       :timer.sleep(200)
@@ -259,12 +270,13 @@ defmodule Vaos.Ledger.ML.RunnerTest do
     test "stops a running experiment" do
       experiment_fn = make_experiment_fn(delay_ms: 50)
 
-      {:ok, pid} = Runner.start_link(
-        trial_id: "test_stop",
-        experiment_fn: experiment_fn,
-        max_steps: 10000,
-        max_seconds: 60
-      )
+      {:ok, pid} =
+        Runner.start_link(
+          trial_id: "test_stop",
+          experiment_fn: experiment_fn,
+          max_steps: 10000,
+          max_seconds: 60
+        )
 
       :ok = Runner.run(pid)
       :timer.sleep(100)

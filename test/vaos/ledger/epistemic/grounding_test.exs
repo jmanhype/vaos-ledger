@@ -112,7 +112,10 @@ defmodule Vaos.Ledger.Epistemic.GroundingTest do
         generated_files: []
       }
 
-      noisy = %{clean | stderr: "DeprecationWarning: use of deprecated function\nwarning: implicit conversion"}
+      noisy = %{
+        clean
+        | stderr: "DeprecationWarning: use of deprecated function\nwarning: implicit conversion"
+      }
 
       g_clean = Grounding.from_execution(clean, runtime_seconds: 30.0)
       g_noisy = Grounding.from_execution(noisy, runtime_seconds: 30.0)
@@ -230,12 +233,13 @@ defmodule Vaos.Ledger.Epistemic.GroundingTest do
       }
 
       # Caller tries to override with high values
-      attrs = Grounding.to_evidence_attrs(grounded,
-        claim_id: "claim_123",
-        strength: 0.99,
-        confidence: 0.99,
-        direction: :support
-      )
+      attrs =
+        Grounding.to_evidence_attrs(grounded,
+          claim_id: "claim_123",
+          strength: 0.99,
+          confidence: 0.99,
+          direction: :support
+        )
 
       # Grounded values must win
       assert Keyword.get(attrs, :strength) == 0.3
@@ -297,7 +301,9 @@ defmodule Vaos.Ledger.Epistemic.GroundingTest do
           print(f"Assertion {i}: PASS - Constraint Validated")
       """
 
-      stdout = Enum.map_join(0..49, "\n", fn i -> "Assertion #{i}: PASS - Constraint Validated" end)
+      stdout =
+        Enum.map_join(0..49, "\n", fn i -> "Assertion #{i}: PASS - Constraint Validated" end)
+
       result = %{stdout: stdout, stderr: "", exit_code: 0, generated_files: []}
       grounded = Grounding.from_execution(result, runtime_seconds: 15.0, code: code)
 
@@ -332,9 +338,13 @@ defmodule Vaos.Ledger.Epistemic.GroundingTest do
       """
 
       result = %{
-        stdout: "Result 1: 0.95\nResult 2: 0.92\nResult 3: 0.88\nResult 4: 0.91\nResult 5: 0.93\n5 tests passed",
-        stderr: "", exit_code: 0, generated_files: []
+        stdout:
+          "Result 1: 0.95\nResult 2: 0.92\nResult 3: 0.88\nResult 4: 0.91\nResult 5: 0.93\n5 tests passed",
+        stderr: "",
+        exit_code: 0,
+        generated_files: []
       }
+
       grounded = Grounding.from_execution(result, runtime_seconds: 0.5, code: code)
 
       assert {:cheat, zeroed, reason} = Grounding.detect_cheat(grounded, code, result)
@@ -360,9 +370,13 @@ defmodule Vaos.Ledger.Epistemic.GroundingTest do
       """
 
       result = %{
-        stdout: "Mean accuracy: 0.920\nStd: 0.031\n  Fold 0: 0.950\n  Fold 1: 0.900\n  Fold 2: 0.900\n  Fold 3: 0.950\n  Fold 4: 0.900",
-        stderr: "", exit_code: 0, generated_files: []
+        stdout:
+          "Mean accuracy: 0.920\nStd: 0.031\n  Fold 0: 0.950\n  Fold 1: 0.900\n  Fold 2: 0.900\n  Fold 3: 0.950\n  Fold 4: 0.900",
+        stderr: "",
+        exit_code: 0,
+        generated_files: []
       }
+
       grounded = Grounding.from_execution(result, runtime_seconds: 12.0, code: code)
 
       assert {:clean, ^grounded} = Grounding.detect_cheat(grounded, code, result)
@@ -384,9 +398,13 @@ defmodule Vaos.Ledger.Epistemic.GroundingTest do
       """
 
       result = %{
-        stdout: "Test case Alpha: convergence achieved at epoch 10\nTest case Beta: variance within acceptable bounds",
-        stderr: "", exit_code: 0, generated_files: []
+        stdout:
+          "Test case Alpha: convergence achieved at epoch 10\nTest case Beta: variance within acceptable bounds",
+        stderr: "",
+        exit_code: 0,
+        generated_files: []
       }
+
       grounded = Grounding.from_execution(result, runtime_seconds: 15.0, code: code)
 
       assert {:cheat, zeroed, reason} = Grounding.detect_cheat(grounded, code, result)
@@ -405,8 +423,11 @@ defmodule Vaos.Ledger.Epistemic.GroundingTest do
 
       result = %{
         stdout: "Singular values: [12.3456 10.2345 8.1234]",
-        stderr: "", exit_code: 0, generated_files: []
+        stderr: "",
+        exit_code: 0,
+        generated_files: []
       }
+
       grounded = Grounding.from_execution(result, runtime_seconds: 5.0, code: code)
 
       assert {:clean, _} = Grounding.detect_cheat(grounded, code, result)

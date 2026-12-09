@@ -22,7 +22,12 @@ defmodule Vaos.Ledger.Experiment.Verdict do
   candidate.score also meets the threshold.
   """
   @spec keep_candidate?(map(), float(), float(), threshold()) :: boolean()
-  def keep_candidate?(candidate, best_score, baseline_score \\ 0.0, threshold \\ @default_threshold) do
+  def keep_candidate?(
+        candidate,
+        best_score,
+        baseline_score \\ 0.0,
+        threshold \\ @default_threshold
+      ) do
     meets_threshold?(best_score, baseline_score, threshold) and
       candidate.score >= baseline_score * (1.0 + threshold)
   end
@@ -30,8 +35,16 @@ defmodule Vaos.Ledger.Experiment.Verdict do
   @doc """
   Return :continue, :converged, or :plateau for an optimization run.
   """
-  @spec verdict(float(), float(), float(), non_neg_integer(), pos_integer(), threshold()) :: verdict()
-  def verdict(best_score, prev_best_score, baseline_score, iteration, max_iterations \\ 100, threshold \\ @default_threshold) do
+  @spec verdict(float(), float(), float(), non_neg_integer(), pos_integer(), threshold()) ::
+          verdict()
+  def verdict(
+        best_score,
+        prev_best_score,
+        baseline_score,
+        iteration,
+        max_iterations \\ 100,
+        threshold \\ @default_threshold
+      ) do
     cond do
       iteration >= max_iterations ->
         :converged
@@ -93,9 +106,14 @@ defmodule Vaos.Ledger.Experiment.Verdict do
   Format a verdict atom as a human-readable string with improvement percentage.
   """
   @spec format_verdict(verdict(), float(), float()) :: String.t()
-  def format_verdict(:continue, score, baseline), do: "Continuing (" <> format_improvement(score, baseline) <> ")"
-  def format_verdict(:converged, score, baseline), do: "Converged (" <> format_improvement(score, baseline) <> ")"
-  def format_verdict(:plateau, score, baseline), do: "Plateau reached (" <> format_improvement(score, baseline) <> ")"
+  def format_verdict(:continue, score, baseline),
+    do: "Continuing (" <> format_improvement(score, baseline) <> ")"
+
+  def format_verdict(:converged, score, baseline),
+    do: "Converged (" <> format_improvement(score, baseline) <> ")"
+
+  def format_verdict(:plateau, score, baseline),
+    do: "Plateau reached (" <> format_improvement(score, baseline) <> ")"
 
   defp format_improvement(score, baseline) when baseline > 0 do
     pct = improvement(score, baseline) * 100

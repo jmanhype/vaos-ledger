@@ -14,7 +14,7 @@ defmodule Vaos.Ledger.DogfoodFixesTest do
       GenServer.stop(pid)
     end
 
-    path = Path.join(System.tmp_dir!(), "dogfood_test_#{:rand.uniform(999999)}.json")
+    path = Path.join(System.tmp_dir!(), "dogfood_test_#{:rand.uniform(999_999)}.json")
     {:ok, _pid} = Ledger.start_link(path: path)
 
     on_exit(fn ->
@@ -45,7 +45,10 @@ defmodule Vaos.Ledger.DogfoodFixesTest do
 
     test ":text takes precedence over :statement" do
       claim = Ledger.add_claim(title: "T", statement: "S")
-      assumption = Ledger.add_assumption(claim_id: claim.id, text: "text wins", statement: "statement loses")
+
+      assumption =
+        Ledger.add_assumption(claim_id: claim.id, text: "text wins", statement: "statement loses")
+
       assert assumption.text == "text wins"
     end
   end
@@ -78,7 +81,17 @@ defmodule Vaos.Ledger.DogfoodFixesTest do
 
     test "keyword variant matches positional" do
       positional = Verdict.verdict(1.8, 1.2, 1.0, 5, 100, 0.2)
-      keyword = Verdict.verdict(best: 1.8, prev_best: 1.2, baseline: 1.0, iteration: 5, max_iterations: 100, threshold: 0.2)
+
+      keyword =
+        Verdict.verdict(
+          best: 1.8,
+          prev_best: 1.2,
+          baseline: 1.0,
+          iteration: 5,
+          max_iterations: 100,
+          threshold: 0.2
+        )
+
       assert positional == keyword
     end
 
@@ -145,16 +158,22 @@ defmodule Vaos.Ledger.DogfoodFixesTest do
         cond do
           String.contains?(prompt, "title and abstract") ->
             {:ok, "TITLE: Test\n\nABSTRACT: Abstract text"}
+
           String.contains?(prompt, "Introduction") ->
             {:ok, "Intro section"}
+
           String.contains?(prompt, "Methods") ->
             {:ok, "Methods section"}
+
           String.contains?(prompt, "Results") ->
             {:ok, "Results section"}
+
           String.contains?(prompt, "Conclusions") ->
             {:ok, "Conclusions section"}
+
           String.contains?(prompt, "keywords") ->
             {:ok, "AI, ML"}
+
           true ->
             {:ok, "default"}
         end
@@ -171,8 +190,8 @@ defmodule Vaos.Ledger.DogfoodFixesTest do
 
   describe "Fix 7: Ledger name is configurable" do
     test "can start multiple named instances" do
-      path1 = Path.join(System.tmp_dir!(), "named_ledger_1_#{:rand.uniform(999999)}.json")
-      path2 = Path.join(System.tmp_dir!(), "named_ledger_2_#{:rand.uniform(999999)}.json")
+      path1 = Path.join(System.tmp_dir!(), "named_ledger_1_#{:rand.uniform(999_999)}.json")
+      path2 = Path.join(System.tmp_dir!(), "named_ledger_2_#{:rand.uniform(999_999)}.json")
 
       {:ok, pid1} = Ledger.start_link(path: path1, name: :ledger_one)
       {:ok, pid2} = Ledger.start_link(path: path2, name: :ledger_two)

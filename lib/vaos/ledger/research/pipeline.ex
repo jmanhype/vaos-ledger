@@ -374,7 +374,8 @@ defmodule Vaos.Ledger.Research.Pipeline do
                 code: stripped_code
               )
 
-            # Layer 1: Deterministic cheat detection (free, no LLM)
+            # Layer 3 of the 7-layer adversarial defense (docs/adversarial-defense.md):
+            # deterministic cheat detection (free, no LLM)
             grounded =
               case Grounding.detect_cheat(grounded, stripped_code, result) do
                 {:cheat, zeroed, reason} ->
@@ -382,7 +383,7 @@ defmodule Vaos.Ledger.Research.Pipeline do
                   zeroed
 
                 {:clean, g} ->
-                  # Layer 2: Adversarial LLM interrogation (if provided)
+                  # Layer 5: Adversarial LLM interrogation (if provided)
                   adversary_fn = Keyword.get(opts, :adversary_fn)
 
                   if adversary_fn do

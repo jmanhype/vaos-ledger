@@ -14,13 +14,13 @@ defmodule Vaos.Ledger.Experiment.Strategy do
   @strategy_file "strategy.md"
 
   @type t :: %{
-    name: String.t(),
-    description: String.t(),
-    goals: list(String.t()),
-    constraints: list(String.t()),
-    hyperparameters: map(),
-    evolution_history: list(map())
-  }
+          name: String.t(),
+          description: String.t(),
+          goals: list(String.t()),
+          constraints: list(String.t()),
+          hyperparameters: map(),
+          evolution_history: list(map())
+        }
 
   @default_strategy %{
     name: "default",
@@ -181,17 +181,20 @@ defmodule Vaos.Ledger.Experiment.Strategy do
           else
             parse_evolution_entries(captured)
           end
-        _ -> @default_strategy.evolution_history
+
+        _ ->
+          @default_strategy.evolution_history
       end
 
-    {:ok, %{
-      name: name,
-      description: description,
-      goals: goals,
-      constraints: constraints,
-      hyperparameters: hyperparameters,
-      evolution_history: evolution_history
-    }}
+    {:ok,
+     %{
+       name: name,
+       description: description,
+       goals: goals,
+       constraints: constraints,
+       hyperparameters: hyperparameters,
+       evolution_history: evolution_history
+     }}
   end
 
   defp parse_bullet_list(text) do
@@ -209,10 +212,14 @@ defmodule Vaos.Ledger.Experiment.Strategy do
         [_, key, value] ->
           parsed_value =
             case Integer.parse(value) do
-              {i, ""} -> i
+              {i, ""} ->
+                i
+
               _ ->
                 case Float.parse(value) do
-                  {f, ""} -> f
+                  {f, ""} ->
+                    f
+
                   _ ->
                     case value do
                       "true" -> true
@@ -221,8 +228,11 @@ defmodule Vaos.Ledger.Experiment.Strategy do
                     end
                 end
             end
+
           Map.put(acc, key, parsed_value)
-        _ -> acc
+
+        _ ->
+          acc
       end
     end)
   end
@@ -231,6 +241,7 @@ defmodule Vaos.Ledger.Experiment.Strategy do
     Regex.scan(~r/- (.+?) \(best: (.+?)\)/, text)
     |> Enum.map(fn [_, timestamp, score] ->
       {score_val, _} = Float.parse(score)
+
       %{
         timestamp: String.trim(timestamp),
         best_score: score_val,
@@ -252,6 +263,7 @@ defmodule Vaos.Ledger.Experiment.Strategy do
   end
 
   defp format_value(value) when is_integer(value), do: Integer.to_string(value)
+
   defp format_value(value) when is_float(value) do
     :erlang.float_to_binary(value * 1.0, decimals: 4)
   end
@@ -328,6 +340,7 @@ defmodule Vaos.Ledger.Experiment.Strategy do
       strategy.hyperparameters
       |> Enum.reduce(%{}, fn {key, new_val}, acc ->
         old_val = Map.get(old_hyperparams, key)
+
         if old_val != nil and old_val != new_val do
           Map.put(acc, key, {old_val, new_val})
         else
