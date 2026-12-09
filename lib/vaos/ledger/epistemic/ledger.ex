@@ -1,15 +1,60 @@
 defmodule Vaos.Ledger.Epistemic.Ledger do
   @moduledoc """
-  GenServer-based epistemic ledger with JSON persistence.
+  GenServer-based epistemic ledger with persistent storage.
   Persistent claim/evidence graph for automated research workflows.
 
+  Storage (item 27): the `:path` extension selects the store --
+  `.db`/`.sqlite` paths use `Vaos.Ledger.Epistemic.SqliteStore`
+  (Exqlite, WAL, synchronous=FULL, relational entity tables plus an
+  append-only `belief_events` log written in the same transaction
+  as each save); every other path uses the JSON file store with
+  the fsync protocol (item 15) and snapshot generations (item 21).
+  JSON remains the default.
+
   Port of AIEQ-Core EpistemicLedger.
+
+  ## Instances (item 19)
+
+  The Ledger is NOT a singleton by construction: `start_link/1`
+  accepts `:name`, and this module keeps no module-level global
+  state (no ETS tables, no Agents, no `:persistent_term`, no
+  process registration beyond the GenServer name itself). Multiple
+  instances with distinct names run concurrently without
+  interference -- proven by `WsBMultiInstanceTest` -- provided each
+  instance has its OWN `:path`: two instances sharing one path
+  share one file, and the last writer wins.
+
+  Known exception OUTSIDE this module: `Vaos.Ledger.Experiment.Scorer`
+  caches scores in a single global ETS table (`:scorer_cache`)
+  shared by every caller in the VM. That table belongs to the
+  Scorer workstream and is intentionally not touched here.
+
+  ## Supervisor restart semantics
+
+  Run the Ledger under a supervisor in the usual way
+  (`{Vaos.Ledger.Epistemic.Ledger, path: ..., name: ...}` in a
+  children list; `use GenServer` provides `child_spec/1`).
+
+  Every mutating call persists the new state to `:path` BEFORE
+  replying to its caller. Therefore, on a crash + supervisor
+  restart, `init/1` reloads the file and every ACKNOWLEDGED write
+  is present. A call that was in flight when the process died was
+  never acknowledged; its caller sees an exit and must retry --
+  the retried call either finds its effect already persisted
+  (if the crash happened after persist but before the reply) or
+  applies it fresh. With the default supervisor restart intensity,
+  Snapshot generations and restore: see `restore_generation/2`.
+
+  a corrupt ledger file (see items 6/7: load errors are hard
+  errors) will exhaust restarts and take the supervisor down
+  rather than silently starting empty -- that is deliberate.
   """
 
   use GenServer
   require Logger
 
   alias Vaos.Ledger.Epistemic.Models
+  alias Vaos.Ledger.Epistemic.SqliteStore
 
   @schema_version 7
 
@@ -44,6 +89,36 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   def save(server \\ __MODULE__) do
     GenServer.call(server, :save)
   end
+
+  @doc """
+  Restore a snapshot generation of a JSON ledger file (item 21).
+
+  Every persist rotates the previous file contents through up to
+  three generation copies: `path <> ".gen1"` (most recent previous
+  state), `.gen2`, and `.gen3`. This function copies generation
+  `n` (1..3) back over `path` using the same durable
+  tmp/sync/rename/dir-sync protocol as a normal persist, WITHOUT
+  rotating the generations (so the generation set survives a
+  restore unchanged and the restore itself can be undone by
+  restoring a different generation).
+
+  This operates on the FILE, not on a running server: stop the
+  Ledger using `path` first, restore, then start it again.
+  Returns `:ok`, `{:error, :generation_not_found}` or
+  `{:error, :invalid_generation}`.
+  """
+  def restore_generation(path, generation) when generation in 1..3 do
+    source = path <> ".gen#{generation}"
+
+    if File.exists?(source) do
+      write_durable!(path, File.read!(source))
+      :ok
+    else
+      {:error, :generation_not_found}
+    end
+  end
+
+  def restore_generation(_path, _generation), do: {:error, :invalid_generation}
 
   @doc """
   List all claims.
@@ -148,6 +223,30 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   """
   def add_mutation_candidate(attrs, server \\ __MODULE__) do
     GenServer.call(server, {:add_mutation_candidate, attrs})
+  end
+
+  @doc """
+  Atomically register an experiment: an artifact target, its eval
+  suite, and zero or more mutation candidates, in ONE call (item 17).
+
+  `spec` is a keyword list:
+
+      [
+        target: [claim_id: ..., mode: ..., target_type: ..., title: ...],
+        eval_suite: [name: ..., compatible_target_type: ...],
+        candidates: [[summary: ..., content: ...], ...]
+      ]
+
+  The suite's and candidates' `claim_id`/`target_id` are taken from
+  the target being registered. Everything is validated and every
+  struct is constructed BEFORE any state is mutated, so a failure
+  returns `{:error, reason}` and leaves zero new entities -- unlike
+  the register_target/register_eval_suite/add_mutation_candidate
+  sequence, whose mid-sequence failures orphaned entities in the
+  2026-12-09 dogfood.
+  """
+  def register_experiment(spec, server \\ __MODULE__) do
+    GenServer.call(server, {:register_experiment, spec})
   end
 
   @doc """
@@ -508,7 +607,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
     claim = Models.Claim.new(base_attrs)
 
-    new_state = put_in(state.claims[claim.id], claim) |> persist()
+    new_state = put_in(state.claims[claim.id], claim) |> persist([claim.id])
     {:reply, claim, new_state}
   end
 
@@ -541,7 +640,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, assumption, new_state}
 
@@ -596,7 +695,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, evidence, new_state}
 
@@ -636,7 +735,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, attack, new_state}
 
@@ -674,7 +773,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, artifact, new_state}
 
@@ -737,7 +836,16 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
             id: Keyword.get(attrs, :id)
           )
 
-        new_state = put_in(state.hypotheses[hypothesis.id], hypothesis) |> persist()
+        new_state =
+          put_in(state.hypotheses[hypothesis.id], hypothesis)
+          |> persist(
+            if(hypothesis.materialized_claim_id not in [nil, ""],
+              do: [hypothesis.materialized_claim_id],
+              else: []
+            ),
+            rebuild_indexes: hypothesis.materialized_claim_id not in [nil, ""]
+          )
+
         {:reply, hypothesis, new_state}
 
       {:error, _} = error ->
@@ -774,7 +882,16 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
             id: Keyword.get(attrs, :id)
           )
 
-        new_state = put_in(state.protocols[protocol.id], protocol) |> persist()
+        new_state =
+          put_in(state.protocols[protocol.id], protocol)
+          |> persist(
+            if(protocol.materialized_claim_id not in [nil, ""],
+              do: [protocol.materialized_claim_id],
+              else: []
+            ),
+            rebuild_indexes: protocol.materialized_claim_id not in [nil, ""]
+          )
+
         {:reply, protocol, new_state}
       end
     else
@@ -814,7 +931,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
             %{s | claims: Map.put(s.claims, claim_id, c)}
           end)
-          |> persist()
+          |> persist([claim_id])
 
         {:reply, target, new_state}
 
@@ -855,7 +972,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, suite, new_state}
     else
@@ -897,9 +1014,112 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, candidate, new_state}
+    else
+      {:error, _} = error -> {:reply, error, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:register_experiment, spec}, _from, state) do
+    with {:ok, target_attrs} <- spec_section(spec, :target),
+         {:ok, suite_attrs} <- spec_section(spec, :eval_suite),
+         :ok <- require_keys(target_attrs, [:claim_id, :mode, :target_type, :title]),
+         :ok <- require_keys(suite_attrs, [:name, :compatible_target_type]),
+         {:ok, candidates_attrs} <- spec_candidates(spec),
+         :ok <-
+           validate_candidate_attrs(candidates_attrs),
+         {:ok, _claim} <- fetch_claim(state, Keyword.fetch!(target_attrs, :claim_id)) do
+      claim_id = Keyword.fetch!(target_attrs, :claim_id)
+
+      try do
+        target =
+          Models.ArtifactTarget.new(
+            claim_id: claim_id,
+            mode: Keyword.fetch!(target_attrs, :mode),
+            target_type: Keyword.fetch!(target_attrs, :target_type),
+            title: Keyword.fetch!(target_attrs, :title),
+            content: Keyword.get(target_attrs, :content, ""),
+            source_type: Keyword.get(target_attrs, :source_type, "manual"),
+            source_ref: Keyword.get(target_attrs, :source_ref, ""),
+            source_path: Keyword.get(target_attrs, :source_path, ""),
+            mutable_fields: Keyword.get(target_attrs, :mutable_fields, []),
+            invariant_constraints: Keyword.get(target_attrs, :invariant_constraints, %{}),
+            metadata: Keyword.get(target_attrs, :metadata, %{}),
+            id: Keyword.get(target_attrs, :id)
+          )
+
+        suite =
+          Models.EvalSuite.new(
+            claim_id: claim_id,
+            target_id: target.id,
+            name: Keyword.fetch!(suite_attrs, :name),
+            compatible_target_type: Keyword.fetch!(suite_attrs, :compatible_target_type),
+            scoring_method: Keyword.get(suite_attrs, :scoring_method, "binary"),
+            aggregation: Keyword.get(suite_attrs, :aggregation, "average"),
+            pass_threshold: Keyword.get(suite_attrs, :pass_threshold, 1.0),
+            repetitions: Keyword.get(suite_attrs, :repetitions, 1),
+            cases: Keyword.get(suite_attrs, :cases, []),
+            metadata: Keyword.get(suite_attrs, :metadata, %{}),
+            id: Keyword.get(suite_attrs, :id)
+          )
+
+        candidates =
+          Enum.map(candidates_attrs, fn attrs ->
+            Models.MutationCandidate.new(
+              claim_id: claim_id,
+              target_id: target.id,
+              parent_candidate_id: Keyword.get(attrs, :parent_candidate_id, ""),
+              summary: Keyword.fetch!(attrs, :summary),
+              content: Keyword.fetch!(attrs, :content),
+              source_type: Keyword.get(attrs, :source_type, "manual"),
+              source_ref: Keyword.get(attrs, :source_ref, ""),
+              source_path: Keyword.get(attrs, :source_path, ""),
+              review_status: Keyword.get(attrs, :review_status, :pending),
+              review_notes: Keyword.get(attrs, :review_notes, ""),
+              artifact_paths: Keyword.get(attrs, :artifact_paths, []),
+              metadata: Keyword.get(attrs, :metadata, %{}),
+              id: Keyword.get(attrs, :id)
+            )
+          end)
+
+        case check_new_ids(state, target, suite, candidates) do
+          :ok ->
+            new_state =
+              state
+              |> put_in([:targets, target.id], target)
+              |> put_in([:eval_suites, suite.id], suite)
+              |> then(fn st ->
+                Enum.reduce(candidates, st, fn c, acc ->
+                  put_in(acc, [:mutation_candidates, c.id], c)
+                end)
+              end)
+              |> then(fn st ->
+                c = Map.get(st.claims, claim_id)
+
+                c = %{
+                  c
+                  | target_ids: [target.id | c.target_ids],
+                    eval_suite_ids: [suite.id | c.eval_suite_ids],
+                    mutation_candidate_ids:
+                      Enum.map(candidates, & &1.id) ++ c.mutation_candidate_ids
+                }
+
+                %{st | claims: Map.put(st.claims, claim_id, c)}
+              end)
+              |> persist([claim_id])
+
+            {:reply, {:ok, %{target: target, eval_suite: suite, candidates: candidates}},
+             new_state}
+
+          {:error, _} = error ->
+            {:reply, error, state}
+        end
+      rescue
+        e -> {:reply, {:error, {:invalid_experiment, e}}, state}
+      end
     else
       {:error, _} = error -> {:reply, error, state}
     end
@@ -944,7 +1164,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, eval_run, new_state}
     else
@@ -964,7 +1184,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
       new_state =
         state
         |> put_in([:targets, target_id], updated_target)
-        |> persist()
+        |> persist([target.claim_id])
 
       {:reply, updated_target, new_state}
     else
@@ -999,7 +1219,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
             new_state =
               state
               |> put_in([:artifacts, existing.id], updated)
-              |> persist()
+              |> persist([claim_id])
 
             {:reply, updated, new_state}
           else
@@ -1025,7 +1245,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
                 %{s | claims: Map.put(s.claims, claim_id, c)}
               end)
-              |> persist()
+              |> persist([claim_id])
 
             {:reply, artifact, new_state}
           end
@@ -1431,7 +1651,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
           s
         end
       end)
-      |> persist()
+      |> persist([record.claim_id])
 
     {:reply, record, new_state}
   end
@@ -1512,7 +1732,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
                 %{s | claims: Map.put(s.claims, claim_id, c)}
               end)
-              |> persist()
+              |> persist([claim_id])
 
             {:reply, record, new_state}
 
@@ -1542,7 +1762,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, updated_hypothesis, new_state}
     else
@@ -1573,7 +1793,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, updated_input, new_state}
     else
@@ -1601,7 +1821,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
 
           %{s | claims: Map.put(s.claims, claim_id, c)}
         end)
-        |> persist()
+        |> persist([claim_id])
 
       {:reply, updated_protocol, new_state}
     else
@@ -1646,7 +1866,7 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   # to the host (items 6/7) instead of silently starting from empty state.
   defp load_or_init(path) do
     if File.exists?(path) do
-      case load_from_file(path) do
+      case load_from_store(path) do
         {:ok, state} ->
           {:ok, state}
 
@@ -1694,13 +1914,26 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     }
   end
 
-  defp load_from_file(path) do
-    with {:ok, contents} <- File.read(path),
-         {:ok, payload} <- decode_payload(contents),
+  # Item 27: the payload source depends on the store selected by the
+  # path's extension -- SQLite for .db/.sqlite, the JSON file
+  # otherwise. Everything after the payload (schema check, shape
+  # validation, state building) is shared by both stores.
+  defp load_from_store(path) do
+    with {:ok, payload} <- fetch_payload(path),
          :ok <- check_schema_version(payload),
          :ok <- validate_payload_shape(payload),
          {:ok, state} <- build_state(path, payload) do
       {:ok, state}
+    end
+  end
+
+  defp fetch_payload(path) do
+    if SqliteStore.sqlite_path?(path) do
+      SqliteStore.load(path)
+    else
+      with {:ok, contents} <- File.read(path) do
+        decode_payload(contents)
+      end
     end
   end
 
@@ -1832,8 +2065,27 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
     e -> {:error, {:invalid_ledger_data, e}}
   end
 
-  defp persist(state) do
-    state = refresh_all_in_state(state)
+  # Item 16: persist refreshes ONLY the claims affected by the mutation
+  # that triggered the save (threaded in by each handler), instead of
+  # refresh_all_in_state/1 over the whole database. Refresh is a pure
+  # function of a claim's evidence set (item 1), so unaffected claims
+  # keep identical confidence/status -- and, observably, their
+  # `updated_at` no longer moves on every unrelated write.
+  # `rebuild_indexes: true` is used only by handlers that can create a
+  # claim link without maintaining the claim's id lists themselves
+  # (hypothesis/protocol drafts carrying a materialized_claim_id).
+  defp persist(state, affected_claim_ids \\ [], opts \\ []) do
+    state =
+      if Keyword.get(opts, :rebuild_indexes, false),
+        do: rebuild_indexes(state),
+        else: state
+
+    state =
+      Enum.reduce(affected_claim_ids, state, fn claim_id, acc ->
+        if Map.has_key?(acc.claims, claim_id),
+          do: refresh_claim_in_state(acc, claim_id),
+          else: acc
+      end)
 
     payload = %{
       schema_version: @schema_version,
@@ -1909,12 +2161,66 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
         |> Enum.map(&Models.serialize_struct/1)
     }
 
-    File.mkdir_p!(Path.dirname(state.path))
-    tmp_path = state.path <> ".tmp"
-    File.write!(tmp_path, Jason.encode!(payload, pretty: true) <> "\n")
-    File.rename!(tmp_path, state.path)
+    if SqliteStore.sqlite_path?(state.path) do
+      :ok = SqliteStore.save(state.path, payload)
+    else
+      durable_write!(state.path, Jason.encode!(payload, pretty: true) <> "\n")
+    end
 
     state
+  end
+
+  # Item 15: durable write protocol for the JSON store.
+  # tmp file -> :file.sync(tmp) -> rename -> :file.sync(parent dir).
+  # Without the two syncs, a power loss can lose a write the ledger
+  # already acknowledged even though rename itself is atomic on POSIX.
+  defp durable_write!(path, contents) do
+    rotate_generations(path)
+    write_durable!(path, contents)
+  end
+
+  # Item 21: before each persist, rotate the outgoing file through
+  # up to 3 generation copies: gen2 -> gen3, gen1 -> gen2,
+  # current -> gen1. Generations are plain ledger JSON files and
+  # can also be restored manually (copy one over the ledger path
+  # while the server is stopped) -- restore_generation/2 automates
+  # exactly that.
+  defp rotate_generations(path) do
+    for {source, dest} <- [
+          {path <> ".gen2", path <> ".gen3"},
+          {path <> ".gen1", path <> ".gen2"},
+          {path, path <> ".gen1"}
+        ] do
+      if File.exists?(source), do: File.rename!(source, dest)
+    end
+
+    :ok
+  end
+
+  defp write_durable!(path, contents) do
+    File.mkdir_p!(Path.dirname(path))
+    tmp_path = path <> ".tmp"
+
+    {:ok, io} = File.open(tmp_path, [:write])
+    IO.binwrite(io, contents)
+    :ok = :file.sync(io)
+    :ok = File.close(io)
+
+    File.rename!(tmp_path, path)
+    sync_directory(Path.dirname(path))
+    :ok
+  end
+
+  defp sync_directory(dir) do
+    case :file.open(String.to_charlist(dir), [:read]) do
+      {:ok, io} ->
+        :file.sync(io)
+        :file.close(io)
+        :ok
+
+      {:error, _} ->
+        :ok
+    end
   end
 
   # Item 5: persisted enum strings are converted ONLY against a per-field
@@ -2829,6 +3135,61 @@ defmodule Vaos.Ledger.Epistemic.Ledger do
   end
 
   defp evidence_age_days(_), do: 0.0
+
+  # Item 17 helpers: spec validation for register_experiment/2. All of
+  # these run BEFORE any mutation, which is what makes the registration
+  # atomic from the caller's point of view.
+  defp spec_section(spec, key) do
+    case Keyword.get(spec, key) do
+      attrs when is_list(attrs) -> {:ok, attrs}
+      _ -> {:error, {:missing_or_invalid_section, key}}
+    end
+  end
+
+  defp spec_candidates(spec) do
+    case Keyword.get(spec, :candidates, []) do
+      list when is_list(list) -> {:ok, list}
+      _ -> {:error, {:missing_or_invalid_section, :candidates}}
+    end
+  end
+
+  defp require_keys(attrs, keys) do
+    case Enum.find(keys, fn k -> not Keyword.has_key?(attrs, k) end) do
+      nil -> :ok
+      missing -> {:error, {:missing_required_key, missing}}
+    end
+  end
+
+  defp validate_candidate_attrs(candidates_attrs) do
+    Enum.reduce_while(candidates_attrs, :ok, fn attrs, :ok ->
+      if is_list(attrs) do
+        case require_keys(attrs, [:summary, :content]) do
+          :ok -> {:cont, :ok}
+          {:error, _} = error -> {:halt, error}
+        end
+      else
+        {:halt, {:error, :invalid_candidate}}
+      end
+    end)
+  end
+
+  defp check_new_ids(state, target, suite, candidates) do
+    cond do
+      Map.has_key?(state.targets, target.id) ->
+        {:error, {:duplicate_id, target.id}}
+
+      Map.has_key?(state.eval_suites, suite.id) ->
+        {:error, {:duplicate_id, suite.id}}
+
+      Enum.any?(candidates, &Map.has_key?(state.mutation_candidates, &1.id)) ->
+        {:error,
+         {:duplicate_id,
+          Enum.find(candidates, &Map.has_key?(state.mutation_candidates, &1.id)).id}}
+
+      true ->
+        :ok
+    end
+  end
 
   # Helper functions for fetching entities
   defp fetch_claim(state, claim_id) do
